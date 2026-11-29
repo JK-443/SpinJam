@@ -21,6 +21,7 @@ CONF_VIEW_PATH = "view_path"
 CONF_RECAST_WHILE_PLAYING = "recast_while_playing"
 CONF_RECAST_INTERVAL = "recast_interval"
 CONF_BUILTIN_CASTING = "builtin_casting"
+# Retired in config entry v4. Read only while migrating old entries.
 CONF_RECAST_ON_STARTUP = "recast_on_startup"
 CONF_POWER_OFF_DISPLAY_ON_STOP = "power_off_display_on_stop"
 CONF_HD_ARTWORK = "hd_artwork"
@@ -43,7 +44,6 @@ LEGACY_DASHBOARD_PATH = "spinjam"
 DEFAULT_RECAST_WHILE_PLAYING = True
 DEFAULT_RECAST_INTERVAL = 45.0
 DEFAULT_BUILTIN_CASTING = True
-DEFAULT_RECAST_ON_STARTUP = False
 DEFAULT_POWER_OFF_DISPLAY_ON_STOP = False
 DEFAULT_HD_ARTWORK = True
 DEFAULT_PREFETCH = True

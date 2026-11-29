@@ -325,7 +325,6 @@ async def test_options_schema_includes_cast_fields() -> None:
             "view_path": "now",
             "recast_while_playing": True,
             "recast_interval": 45,
-            "recast_on_startup": False,
             "power_off_display_on_stop": False,
         }
     )

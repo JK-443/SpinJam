@@ -278,11 +278,33 @@ async def test_migrate_v2_negates_lyric_offset_and_dashboard(hass: HomeAssistant
     ):
         assert await async_migrate_entry(hass, entry) is True
 
-    assert entry.version == 3
+    assert entry.version == 4
     assert entry.data[CONF_LYRIC_OFFSET_MS] == 1500
     assert entry.options[CONF_LYRIC_OFFSET_MS] == 1500
     assert entry.data[CONF_DASHBOARD_PATH] == DEFAULT_DASHBOARD_PATH
     assert entry.options[CONF_DASHBOARD_PATH] == DEFAULT_DASHBOARD_PATH
+
+
+@pytest.mark.asyncio
+async def test_migrate_v4_drops_recast_on_startup(hass: HomeAssistant) -> None:
+    from custom_components.spinjam.const import CONF_RECAST_ON_STARTUP
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_NAME: "SpinJam",
+            CONF_SOURCE_PLAYERS: ["media_player.living_room"],
+            CONF_RECAST_ON_STARTUP: True,
+        },
+        options={CONF_RECAST_ON_STARTUP: True},
+        version=3,
+        unique_id=f"{DOMAIN}_migrate_v4",
+    )
+    entry.add_to_hass(hass)
+    assert await async_migrate_entry(hass, entry) is True
+    assert entry.version == 4
+    assert CONF_RECAST_ON_STARTUP not in entry.data
+    assert CONF_RECAST_ON_STARTUP not in entry.options
 
 
 @pytest.mark.asyncio

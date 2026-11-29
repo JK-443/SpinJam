@@ -1,8 +1,9 @@
-"""Startup must finish even when a display never answers.
+"""Startup must not cast, restore the Cast switch, or write Lovelace.
 
 Home Assistant waits for tasks created with ``hass.async_create_task`` before
-it leaves the "Wrapping up startup" phase. A Samsung launch or dashboard
-write that never returns used to be one of those tasks.
+it leaves the "Wrapping up startup" phase. These tests keep a television
+call and a dashboard save that never return, and still expect setup to finish
+with the Cast switch off and nothing written.
 """
 
 from __future__ import annotations
@@ -15,62 +16,51 @@ import pytest
 
 pytest.importorskip("pytest_homeassistant_custom_component")
 
-from homeassistant.const import CONF_NAME, EVENT_HOMEASSISTANT_STARTED
+from homeassistant.const import CONF_NAME, EVENT_HOMEASSISTANT_STARTED, STATE_ON
 from homeassistant.core import CoreState, HomeAssistant, State
-from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry, mock_restore_cache
 
 from custom_components.spinjam.const import (
     CONF_DASHBOARD_PATH,
     CONF_DISPLAYS,
     CONF_FRAME_ART_MODE,
-    CONF_HD_ARTWORK,
     CONF_LYRICS_ENABLED,
     CONF_PREFETCH,
-    CONF_RECAST_ON_STARTUP,
     CONF_SOURCE_PLAYERS,
     CONF_TIZEN_APP_ID,
     DOMAIN,
+    SERVICE_CREATE_DASHBOARD,
 )
 from custom_components.spinjam.tizen_display import async_launch_tizen_app
 
 FRAME = "media_player.example_frame"
-PLAYER = "media_player.example_player"
 APP_ID = "AbCdEfGhIj.Display"
 
 
 def _entry(**overrides) -> MockConfigEntry:
+    version = overrides.pop("version", 3)
+    unique_id = overrides.pop("unique_id", f"{DOMAIN}_startup")
     data = {
         CONF_NAME: "SpinJam",
-        CONF_SOURCE_PLAYERS: [PLAYER],
+        CONF_SOURCE_PLAYERS: ["media_player.example_player"],
         CONF_DISPLAYS: [FRAME],
         CONF_LYRICS_ENABLED: False,
-        CONF_HD_ARTWORK: False,
         CONF_PREFETCH: False,
-        CONF_RECAST_ON_STARTUP: True,
         CONF_TIZEN_APP_ID: APP_ID,
         CONF_DASHBOARD_PATH: "spinjam-tv",
+        "recast_on_startup": True,
     }
     data.update(overrides)
     return MockConfigEntry(
         domain=DOMAIN,
         data=data,
         title="SpinJam",
-        unique_id=overrides.get("unique_id", f"{DOMAIN}_startup"),
-    )
-
-
-def _register_frame(hass: HomeAssistant) -> None:
-    er.async_get(hass).async_get_or_create(
-        "media_player",
-        "samsungtv",
-        "example_frame",
-        suggested_object_id="example_frame",
+        version=version,
+        unique_id=unique_id,
     )
 
 
 def _pending_spinjam(hass: HomeAssistant) -> list[str]:
-    """Tracked tasks whose name belongs to SpinJam. Wrap-up waits on these."""
     pending: list[str] = []
     for task in hass._tasks:  # noqa: SLF001 — startup tracking is the bug
         if task.done():
@@ -87,38 +77,90 @@ async def _assert_startup_is_idle(hass: HomeAssistant) -> None:
     assert _pending_spinjam(hass) == []
 
 
-@pytest.mark.asyncio
-async def test_setup_finishes_when_tizen_launch_never_returns(hass: HomeAssistant) -> None:
-    """A TV call that never returns must not be a tracked startup task."""
-    hass.set_state(CoreState.not_running)
-    entry = _entry(unique_id=f"{DOMAIN}_startup_launch")
-    entry.add_to_hass(hass)
-    _register_frame(hass)
-    mock_restore_cache(hass, [State("switch.spinjam_cast", "on")])
-    started = asyncio.Event()
+class _Store:
+    def __init__(self) -> None:
+        self.saves = 0
+        self.config = {
+            "views": [
+                {
+                    "title": "Controls",
+                    "path": "controls",
+                    "cards": [
+                        {
+                            "type": "tile",
+                            "entity": "switch.spinjam_cast",
+                            "name": "Cast",
+                        }
+                    ],
+                }
+            ]
+        }
 
-    async def _hang(*_args, **_kwargs):
-        started.set()
+    async def async_load(self, force: bool = False) -> dict:
+        _ = force
+        return self.config
+
+    async def async_save(self, config: dict) -> None:
+        self.saves += 1
+        self.config = config
         await asyncio.Event().wait()
 
-    with patch(
-        "custom_components.spinjam.coordinator.async_launch_tizen_app",
-        new=_hang,
+
+class _Lovelace:
+    def __init__(self, dashboards: dict) -> None:
+        self.dashboards = dashboards
+        self.dashboards_collection = object()
+        self.resources = None
+
+
+@pytest.mark.asyncio
+async def test_setup_does_not_cast_or_write_lovelace(hass: HomeAssistant) -> None:
+    """A previous Cast-on state and a hung TV must not stall startup."""
+    hass.set_state(CoreState.not_running)
+    entry = _entry(unique_id=f"{DOMAIN}_startup_quiet")
+    entry.add_to_hass(hass)
+    mock_restore_cache(hass, [State("switch.spinjam_cast", STATE_ON)])
+    store = _Store()
+    hass.data["lovelace"] = _Lovelace({"spinjam-tv": store})
+    launched = asyncio.Event()
+
+    async def _hang(*_args, **_kwargs):
+        launched.set()
+        await asyncio.Event().wait()
+
+    with (
+        patch(
+            "custom_components.spinjam.coordinator.async_launch_tizen_app",
+            new=_hang,
+        ),
+        patch(
+            "custom_components.spinjam.coordinator.async_show_now_playing",
+            new=_hang,
+        ),
+        patch(
+            "custom_components.spinjam.coordinator.async_push_cover",
+            new=_hang,
+        ),
     ):
         assert await asyncio.wait_for(
             hass.config_entries.async_setup(entry.entry_id),
             timeout=3,
         )
         await _assert_startup_is_idle(hass)
-        assert started.is_set() is False
+        cast_state = hass.states.get("switch.spinjam_cast")
+        assert cast_state is not None
+        assert cast_state.state == "off"
+        assert launched.is_set() is False
+        assert store.saves == 0
 
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
         for _ in range(5):
-            if started.is_set():
-                break
             await asyncio.sleep(0)
-        assert started.is_set() is True
+        assert launched.is_set() is False
+        assert store.saves == 0
         await _assert_startup_is_idle(hass)
+        assert entry.version == 4
+        assert "recast_on_startup" not in entry.data
 
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
@@ -126,11 +168,10 @@ async def test_setup_finishes_when_tizen_launch_never_returns(hass: HomeAssistan
 
 
 @pytest.mark.asyncio
-async def test_setup_finishes_when_frame_art_never_returns(hass: HomeAssistant) -> None:
-    """Frame Art's TV upload must not be waited on during startup."""
+async def test_frame_art_option_does_not_run_during_startup(hass: HomeAssistant) -> None:
     hass.set_state(CoreState.not_running)
     hass.states.async_set(
-        PLAYER,
+        "media_player.example_player",
         "playing",
         {
             "media_title": "Example Track",
@@ -143,113 +184,67 @@ async def test_setup_finishes_when_frame_art_never_returns(hass: HomeAssistant) 
         **{CONF_FRAME_ART_MODE: True},
     )
     entry.add_to_hass(hass)
-    _register_frame(hass)
-    mock_restore_cache(hass, [State("switch.spinjam_cast", "on")])
-    started = asyncio.Event()
+    mock_restore_cache(hass, [State("switch.spinjam_cast", STATE_ON)])
+    pushed = asyncio.Event()
 
     async def _hang(*_args, **_kwargs):
-        started.set()
+        pushed.set()
         await asyncio.Event().wait()
 
-    with (
-        patch(
-            "custom_components.spinjam.coordinator.async_launch_tizen_app",
-            new_callable=AsyncMock,
-            return_value=True,
-        ),
-        patch(
-            "custom_components.spinjam.coordinator.async_fetch_artwork",
-            new_callable=AsyncMock,
-            return_value=(b"\xff\xd8\xff\x00", "JPEG"),
-        ),
-        patch(
-            "custom_components.spinjam.coordinator.async_push_cover",
-            new=_hang,
-        ),
+    with patch(
+        "custom_components.spinjam.coordinator.async_push_cover",
+        new=_hang,
     ):
         assert await asyncio.wait_for(
             hass.config_entries.async_setup(entry.entry_id),
             timeout=3,
         )
-        await _assert_startup_is_idle(hass)
-
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
-        for _ in range(8):
-            if started.is_set():
-                break
+        for _ in range(5):
             await asyncio.sleep(0)
-        assert started.is_set() is True
+        assert pushed.is_set() is False
         await _assert_startup_is_idle(hass)
-
+        assert hass.states.get("switch.spinjam_cast").state == "off"
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
     await hass.async_stop()
 
 
 @pytest.mark.asyncio
-async def test_setup_finishes_when_dashboard_save_never_returns(
-    hass: HomeAssistant,
-) -> None:
-    """A Lovelace write must not run inside a tracked startup task."""
-    hass.set_state(CoreState.not_running)
-    entry = _entry(
-        unique_id=f"{DOMAIN}_startup_dashboard",
-        **{CONF_RECAST_ON_STARTUP: False},
-    )
+async def test_create_dashboard_service_refreshes_on_demand(hass: HomeAssistant) -> None:
+    entry = _entry(unique_id=f"{DOMAIN}_dashboard_manual", version=4)
     entry.add_to_hass(hass)
-    started = asyncio.Event()
+    saved: list[dict] = []
 
-    class _Store:
-        def __init__(self) -> None:
-            self.config = {
-                "views": [
-                    {
-                        "title": "Controls",
-                        "path": "controls",
-                        "cards": [
-                            {
-                                "type": "tile",
-                                "entity": "switch.spinjam_cast",
-                                "name": "Cast",
-                            }
-                        ],
-                    }
-                ]
-            }
-
-        async def async_load(self, force: bool = False) -> dict:
-            _ = force
-            return self.config
-
+    class _SavingStore(_Store):
         async def async_save(self, config: dict) -> None:
-            _ = config
-            started.set()
-            await asyncio.Event().wait()
+            self.saves += 1
+            self.config = config
+            saved.append(config)
 
-    class _Lovelace:
-        def __init__(self, dashboards: dict) -> None:
-            self.dashboards = dashboards
-            self.resources = None
+    store = _SavingStore()
+    hass.data["lovelace"] = _Lovelace({"spinjam-tv": store})
 
-    hass.data["lovelace"] = _Lovelace({"spinjam-tv": _Store()})
-
-    assert await asyncio.wait_for(
-        hass.config_entries.async_setup(entry.entry_id),
-        timeout=3,
-    )
-    await _assert_startup_is_idle(hass)
-    assert started.is_set() is False
-
-    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
-    for _ in range(5):
-        if started.is_set():
-            break
-        await asyncio.sleep(0)
-    assert started.is_set() is True
-    await _assert_startup_is_idle(hass)
-
-    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+    assert store.saves == 0
+
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CREATE_DASHBOARD,
+        {},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert store.saves == 1
+    entities = []
+    for view in saved[0]["views"]:
+        for card in view.get("cards") or []:
+            entity = card.get("entity")
+            if entity:
+                entities.append(entity)
+    assert "select.spinjam_display" in entities
+    assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_stop()
 
 

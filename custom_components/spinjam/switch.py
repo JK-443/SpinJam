@@ -12,14 +12,12 @@ import logging
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE
-from homeassistant.core import CoreState, HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
-    CONF_RECAST_ON_STARTUP,
-    DEFAULT_RECAST_ON_STARTUP,
     DOMAIN,
     LEGACY_TRACKING_UNIQUE_ID,
     SWITCH_CAST_ENTITY_ID,
@@ -86,37 +84,33 @@ async def async_setup_entry(
     coordinator.lyrics_switch = lyrics_switch
 
 
-class _SpinJamSwitchBase(CoordinatorEntity[SpinJamCoordinator], RestoreEntity, SwitchEntity):
-    """Shared device info for SpinJam switches."""
-
-    _attr_has_entity_name = True
-
-    def __init__(self, coordinator: SpinJamCoordinator, entry: ConfigEntry) -> None:
-        super().__init__(coordinator)
-        self._entry = entry
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, entry.entry_id)},
-            "name": entry.title or "SpinJam",
-            "manufacturer": "SpinJam",
-            "model": "now-playing",
-        }
+def _device_info(entry: ConfigEntry) -> dict:
+    return {
+        "identifiers": {(DOMAIN, entry.entry_id)},
+        "name": entry.title or "SpinJam",
+        "manufacturer": "SpinJam",
+        "model": "now-playing",
+    }
 
 
-class SpinJamCastSwitch(_SpinJamSwitchBase):
+class SpinJamCastSwitch(CoordinatorEntity[SpinJamCoordinator], SwitchEntity):
     """Master on/off. On starts tracking and cast; off stops both.
 
-    Same as ``spinjam.start`` / ``spinjam.stop``.
+    Same as ``spinjam.start`` / ``spinjam.stop``. The switch does not restore.
+    After every restart it is off until someone turns it on or calls
+    ``spinjam.start``.
     """
 
+    _attr_has_entity_name = True
     _attr_translation_key = "cast"
     _attr_name = "Cast"
     _attr_icon = "mdi:cast"
 
     def __init__(self, coordinator: SpinJamCoordinator, entry: ConfigEntry) -> None:
-        super().__init__(coordinator, entry)
+        super().__init__(coordinator)
         self._attr_unique_id = "spinjam_cast"
         self.entity_id = SWITCH_CAST_ENTITY_ID
-        self._restored_on = False
+        self._attr_device_info = _device_info(entry)
 
     @property
     def is_on(self) -> bool:
@@ -124,41 +118,8 @@ class SpinJamCastSwitch(_SpinJamSwitchBase):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        last = await self.async_get_last_state()
-        self._restored_on = bool(last and last.state == STATE_ON)
-        options = {**self._entry.data, **self._entry.options}
-        recast_on_startup = bool(
-            options.get(CONF_RECAST_ON_STARTUP, DEFAULT_RECAST_ON_STARTUP)
-        )
-        # Cast sessions do not survive HA restart. Only re-start when opted in.
-        # Do it after Core is running. A launch started during setup is a
-        # tracked task, and bootstrap waits for it at "Wrapping up startup".
-        if self._restored_on and recast_on_startup and self.coordinator.displays:
-            if self.hass.state is CoreState.running:
-                await self.coordinator.async_start()
-            else:
-                self._schedule_startup_cast()
+        # Publish off. A previous on state in the recorder is not a session.
         self.async_write_ha_state()
-
-    @callback
-    def _schedule_startup_cast(self) -> None:
-        """Launch after startup, as a background task, so wrap-up does not wait."""
-        from homeassistant.helpers.start import async_at_started
-
-        coordinator = self.coordinator
-
-        @callback
-        def _kick(hass: HomeAssistant) -> None:
-            _ = hass
-            coordinator._async_spawn(  # noqa: SLF001
-                coordinator.async_start(),
-                f"{DOMAIN}_startup_cast",
-            )
-
-        unsub = async_at_started(self.hass, _kick)
-        on_unload = getattr(coordinator.entry, "async_on_unload", None)
-        if callable(on_unload):
-            on_unload(unsub)
 
     async def async_turn_on(self, **kwargs) -> None:
         _ = kwargs
@@ -169,7 +130,9 @@ class SpinJamCastSwitch(_SpinJamSwitchBase):
         await self.coordinator.async_stop()
 
 
-class SpinJamLyricsSwitch(_SpinJamSwitchBase):
+class SpinJamLyricsSwitch(
+    CoordinatorEntity[SpinJamCoordinator], RestoreEntity, SwitchEntity
+):
     """Show or hide lyrics on the TV card.
 
     Off switches the Cast view to the full-width stage. Persisted across
@@ -180,10 +143,13 @@ class SpinJamLyricsSwitch(_SpinJamSwitchBase):
     _attr_name = "Lyrics"
     _attr_icon = "mdi:microphone-variant"
 
+    _attr_has_entity_name = True
+
     def __init__(self, coordinator: SpinJamCoordinator, entry: ConfigEntry) -> None:
-        super().__init__(coordinator, entry)
+        super().__init__(coordinator)
         self._attr_unique_id = "spinjam_lyrics"
         self.entity_id = SWITCH_LYRICS_ENTITY_ID
+        self._attr_device_info = _device_info(entry)
 
     @property
     def is_on(self) -> bool:
