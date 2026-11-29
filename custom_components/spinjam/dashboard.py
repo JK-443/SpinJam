@@ -646,5 +646,9 @@ async def async_upgrade_configured_dashboard(hass: HomeAssistant, entry: Any) ->
         )
         return False
     config = upgrade_dashboard_config(loaded)
+    # Rewriting an unchanged dashboard on every boot is a Lovelace storage
+    # write during startup. Skip it when the layout is already current.
+    if config == loaded:
+        return True
     await store.async_save(config)
     return True

@@ -6,12 +6,14 @@ module does not pick a television or an app id of its own.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 
 from .cast import async_power_off_display, async_wake_display
+from .const import TV_SERVICE_TIMEOUT_SEC
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,12 +37,21 @@ async def _async_play_media(
         "media_content_id": media_content_id,
     }
     try:
-        await hass.services.async_call(
-            "media_player",
-            "play_media",
-            payload,
-            blocking=True,
+        async with asyncio.timeout(TV_SERVICE_TIMEOUT_SEC):
+            await hass.services.async_call(
+                "media_player",
+                "play_media",
+                payload,
+                blocking=True,
+            )
+    except TimeoutError:
+        _LOGGER.warning(
+            "media_player.play_media timed out for %s (%s) after %.0fs",
+            entity_id,
+            media_content_type,
+            TV_SERVICE_TIMEOUT_SEC,
         )
+        return False
     except Exception as err:  # noqa: BLE001 — TV may be offline or unpaired
         _LOGGER.warning(
             "media_player.play_media failed for %s (%s): %s",

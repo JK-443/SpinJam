@@ -12,7 +12,7 @@ import logging
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -131,9 +131,34 @@ class SpinJamCastSwitch(_SpinJamSwitchBase):
             options.get(CONF_RECAST_ON_STARTUP, DEFAULT_RECAST_ON_STARTUP)
         )
         # Cast sessions do not survive HA restart. Only re-start when opted in.
+        # Do it after Core is running. A launch started during setup is a
+        # tracked task, and bootstrap waits for it at "Wrapping up startup".
         if self._restored_on and recast_on_startup and self.coordinator.displays:
-            await self.coordinator.async_start()
+            if self.hass.state is CoreState.running:
+                await self.coordinator.async_start()
+            else:
+                self._schedule_startup_cast()
         self.async_write_ha_state()
+
+    @callback
+    def _schedule_startup_cast(self) -> None:
+        """Launch after startup, as a background task, so wrap-up does not wait."""
+        from homeassistant.helpers.start import async_at_started
+
+        coordinator = self.coordinator
+
+        @callback
+        def _kick(hass: HomeAssistant) -> None:
+            _ = hass
+            coordinator._async_spawn(  # noqa: SLF001
+                coordinator.async_start(),
+                f"{DOMAIN}_startup_cast",
+            )
+
+        unsub = async_at_started(self.hass, _kick)
+        on_unload = getattr(coordinator.entry, "async_on_unload", None)
+        if callable(on_unload):
+            on_unload(unsub)
 
     async def async_turn_on(self, **kwargs) -> None:
         _ = kwargs

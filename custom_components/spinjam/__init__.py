@@ -65,13 +65,45 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     _async_register_services(hass)
-    try:
-        from .dashboard import async_upgrade_configured_dashboard
-
-        await async_upgrade_configured_dashboard(hass, entry)
-    except Exception:  # noqa: BLE001 — dashboard upgrade must not block setup
-        _LOGGER.warning("SpinJam dashboard upgrade failed", exc_info=True)
+    await _async_schedule_dashboard_upgrade(hass, entry)
     return True
+
+
+async def _async_schedule_dashboard_upgrade(
+    hass: HomeAssistant, entry: ConfigEntry
+) -> None:
+    """Upgrade the Lovelace dashboard without holding bootstrap.
+
+    A storage write during setup runs inside a tracked startup task. Doing
+    it after Core is running, as a background task, keeps a slow or stuck
+    dashboard save off the wrap-up wait. Reloads after startup still await
+    the upgrade so it finishes before setup returns.
+    """
+    from homeassistant.core import CoreState, callback
+    from homeassistant.helpers.start import async_at_started
+
+    async def _upgrade() -> None:
+        try:
+            from .dashboard import async_upgrade_configured_dashboard
+
+            await async_upgrade_configured_dashboard(hass, entry)
+        except Exception:  # noqa: BLE001 — dashboard upgrade must not block setup
+            _LOGGER.warning("SpinJam dashboard upgrade failed", exc_info=True)
+
+    if hass.state is CoreState.running:
+        await _upgrade()
+        return
+
+    @callback
+    def _later(started: HomeAssistant) -> None:
+        create = getattr(entry, "async_create_background_task", None)
+        upgrade = _upgrade()
+        if callable(create):
+            create(started, upgrade, f"{DOMAIN}_dashboard_upgrade")
+        else:
+            started.async_create_background_task(upgrade, f"{DOMAIN}_dashboard_upgrade")
+
+    entry.async_on_unload(async_at_started(hass, _later))
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

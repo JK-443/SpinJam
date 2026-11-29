@@ -15,6 +15,7 @@ from .const import (
     CAST_LOVELACE_TIMEOUT_SEC,
     CAST_WAKE_TIMEOUT_SEC,
     LOVELACE_APP_NAMES,
+    TV_SERVICE_TIMEOUT_SEC,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -47,6 +48,20 @@ def _is_closed_transport(err: BaseException) -> bool:
     return False
 
 
+async def _await_tv_call(awaitable: Any, label: str) -> None:
+    """Await a blocking TV service call, and give up if it never returns."""
+    try:
+        async with asyncio.timeout(TV_SERVICE_TIMEOUT_SEC):
+            await awaitable
+    except TimeoutError:
+        _LOGGER.warning(
+            "%s timed out after %.0fs",
+            label,
+            TV_SERVICE_TIMEOUT_SEC,
+        )
+        raise
+
+
 async def _async_service_call(
     hass: HomeAssistant,
     domain: str,
@@ -55,11 +70,22 @@ async def _async_service_call(
     *,
     blocking: bool,
 ) -> None:
-    """Call a service, retrying once when the Cast socket is already closing."""
+    """Call a service, retrying once when the Cast socket is already closing.
+
+    Blocking calls are timed out. A display that never answers must not leave
+    a task pending for the rest of startup.
+    """
+    label = f"{domain}.{service}"
     for attempt in (1, 2):
         try:
-            await hass.services.async_call(domain, service, data, blocking=blocking)
+            call = hass.services.async_call(domain, service, data, blocking=blocking)
+            if blocking:
+                await _await_tv_call(call, label)
+            else:
+                await call
             return
+        except TimeoutError:
+            raise
         except Exception as err:
             if attempt == 1 and _is_closed_transport(err):
                 _LOGGER.debug(
@@ -113,7 +139,8 @@ async def async_wake_display(
     remote_id = remote_entity_for_media_player(hass, entity_id)
     if remote_id and hass.services.has_service("remote", "turn_on"):
         try:
-            await hass.services.async_call(
+            await _async_service_call(
+                hass,
                 "remote",
                 "turn_on",
                 {"entity_id": remote_id},
@@ -222,7 +249,8 @@ async def async_power_off_display(hass: HomeAssistant, entity_id: str) -> bool:
     remote_id = remote_entity_for_media_player(hass, entity_id)
     if remote_id and hass.services.has_service("remote", "turn_off"):
         try:
-            await hass.services.async_call(
+            await _async_service_call(
+                hass,
                 "remote",
                 "turn_off",
                 {"entity_id": remote_id},
@@ -233,7 +261,8 @@ async def async_power_off_display(hass: HomeAssistant, entity_id: str) -> bool:
             _LOGGER.debug("remote.turn_off failed for %s: %s", remote_id, err)
     if hass.services.has_service("media_player", "turn_off"):
         try:
-            await hass.services.async_call(
+            await _async_service_call(
+                hass,
                 "media_player",
                 "turn_off",
                 {"entity_id": entity_id},

@@ -59,6 +59,11 @@ LOVELACE_APP_NAMES = frozenset({"Home Assistant Lovelace"})
 CAST_WAKE_TIMEOUT_SEC = 10.0
 CAST_LOVELACE_TIMEOUT_SEC = 15.0
 CAST_LAUNCH_GRACE_SEC = 20.0
+# Bound every blocking TV service call. A Samsung websocket that never
+# answers must not sit in Home Assistant's startup task list.
+TV_SERVICE_TIMEOUT_SEC = 15.0
+FRAME_ART_TIMEOUT_SEC = 20.0
+FRAME_ART_SOCKET_TIMEOUT_SEC = 10.0
 
 ATTR_LYRIC_CURRENT = "lyric_current"
 ATTR_LYRIC_NEXT = "lyric_next"
