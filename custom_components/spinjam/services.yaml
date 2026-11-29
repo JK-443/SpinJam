@@ -59,12 +59,13 @@ stop:
     off on stop is enabled. Same as turning off switch.spinjam_cast.
 
 create_dashboard:
-  name: Create SpinJam dashboard
+  name: Create or refresh SpinJam dashboard
   description: >
-    Create a storage-mode Lovelace dashboard, or upgrade an existing one in
-    place: add Cast, Display, Source, and Lyrics tiles and remove the retired
-    tracking tile without duplicating cards or editing cards you added.
-    Dashboard path must include a hyphen (default spinjam-tv).
+    Create the Lovelace dashboard a Google Cast display uses, or refresh one
+    that already exists. Startup never writes it. Adds Cast, Display, Source,
+    and Lyrics tiles and removes the retired tracking tile without duplicating
+    cards or editing cards you added. The Samsung app does not use this
+    dashboard. Path must include a hyphen (default spinjam-tv).
   fields:
     dashboard_path:
       name: Dashboard path

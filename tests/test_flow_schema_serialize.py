@@ -28,7 +28,6 @@ from custom_components.spinjam.const import (
     CONF_LYRICS_ENABLED,
     CONF_POWER_OFF_DISPLAY_ON_STOP,
     CONF_RECAST_INTERVAL,
-    CONF_RECAST_ON_STARTUP,
     CONF_RECAST_WHILE_PLAYING,
     CONF_SOURCE_PLAYERS,
     CONF_SYNC_OFFSET_MS,
@@ -73,7 +72,6 @@ def test_options_schema_serializes_with_existing_entry_defaults() -> None:
         CONF_VIEW_PATH: "now",
         CONF_RECAST_WHILE_PLAYING: True,
         CONF_RECAST_INTERVAL: 45,
-        CONF_RECAST_ON_STARTUP: False,
         CONF_POWER_OFF_DISPLAY_ON_STOP: False,
     }
     _assert_serializable(_schema(defaults, options=True))
@@ -85,7 +83,7 @@ def test_config_flow_step_schemas_serialize() -> None:
     # Mirror schemas the steps would show (empty defaults / options defaults).
     _assert_serializable(_schema())
     _assert_serializable(_schema(options=True))
-    assert flow.VERSION == 3
+    assert flow.VERSION == 4
 
 
 @pytest.mark.asyncio
@@ -129,7 +127,6 @@ async def test_options_invalid_dashboard_path_returns_field_error(
             CONF_VIEW_PATH: "now",
             CONF_RECAST_WHILE_PLAYING: True,
             CONF_RECAST_INTERVAL: 45,
-            CONF_RECAST_ON_STARTUP: False,
             CONF_POWER_OFF_DISPLAY_ON_STOP: False,
         }
     )

@@ -243,7 +243,7 @@ async def test_cast_drives_tracking_and_registry_drops_old_switch(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    assert entry.version == 3
+    assert entry.version == 4
     assert registry.async_get("switch.spinjam_tracking") is None
     assert hass.states.get("switch.spinjam_tracking") is None
     coordinator = hass.data[DOMAIN][entry.entry_id]
@@ -282,6 +282,7 @@ async def test_cast_drives_tracking_and_registry_drops_old_switch(
 async def test_setup_upgrades_controls_dashboard(hass: HomeAssistant) -> None:
     class _Store:
         def __init__(self) -> None:
+            self.saves = 0
             self.config = {
                 "views": [
                     {
@@ -310,6 +311,7 @@ async def test_setup_upgrades_controls_dashboard(hass: HomeAssistant) -> None:
             return self.config
 
         async def async_save(self, config: dict) -> None:
+            self.saves += 1
             self.config = config
 
     store = _Store()
@@ -322,6 +324,13 @@ async def test_setup_upgrades_controls_dashboard(hass: HomeAssistant) -> None:
 
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+    assert store.saves == 0
+    assert "switch.spinjam_tracking" in [
+        card.get("entity") for card in store.config["views"][0]["cards"]
+    ]
+
+    await hass.services.async_call(DOMAIN, "create_dashboard", {}, blocking=True)
+    await hass.async_block_till_done()
 
     cards = store.config["views"][0]["cards"]
     entities = [card.get("entity") for card in cards]
@@ -331,8 +340,10 @@ async def test_setup_upgrades_controls_dashboard(hass: HomeAssistant) -> None:
     assert "switch.spinjam_lyrics" in entities
     assert any(card.get("content") == "leave this card" for card in cards)
     first = [dict(card) for card in cards]
+    saves = store.saves
 
     assert await async_upgrade_configured_dashboard(hass, entry) is True
     assert store.config["views"][0]["cards"] == first
+    assert store.saves == saves
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

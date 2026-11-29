@@ -275,7 +275,10 @@ class SpinJamSourceSelect(CoordinatorEntity[SpinJamCoordinator], RestoreEntity, 
         if self.hass is not None and changed:
             self.async_write_ha_state()
             if not from_coordinator:
-                self.hass.async_create_task(self.coordinator.async_request_refresh())
+                self.coordinator._async_spawn(  # noqa: SLF001
+                    self.coordinator.async_request_refresh(),
+                    f"{DOMAIN}_source_refresh",
+                )
 
     async def async_select_option(self, option: str) -> None:
         self._rebuild_maps()

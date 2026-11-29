@@ -26,7 +26,7 @@ ARTWORK_CACHE_SIZE = 64
 HTTP_TIMEOUT = ClientTimeout(total=6, connect=3, sock_read=5)
 MUSICBRAINZ_MIN_INTERVAL = 1.05  # respect ~1 req/s
 MUSICBRAINZ_USER_AGENT = (
-    "SpinJam/0.8.0 (https://github.com/JK-443/SpinJam; home-assistant-integration)"
+    "SpinJam/0.8.1 (https://github.com/JK-443/SpinJam; home-assistant-integration)"
 )
 
 # Disk writes are coalesced so a burst of resolves does not touch the filesystem
@@ -206,7 +206,17 @@ class ArtworkDiskCache:
 
         def _fire(_now: Any) -> None:
             self._unsub_save = None
-            self._hass.async_create_task(self.async_flush())
+            hass = self._hass
+            if hass is None:
+                return
+            from homeassistant.core import CoreState
+
+            flush = self.async_flush()
+            # A tracked flush during bootstrap is waited on at wrap-up.
+            if hass.state is CoreState.running:
+                hass.async_create_task(flush)
+            else:
+                hass.async_create_background_task(flush, "spinjam_artwork_flush")
 
         self._unsub_save = async_call_later(self._hass, _DISK_SAVE_DELAY_SEC, _fire)
 

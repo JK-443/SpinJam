@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.core import CoreState, Event, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
@@ -268,7 +268,7 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
         self._cancel_lyrics_task()
         providers = self._fallback_providers()
         self._lyrics_task_key = key
-        self._lyrics_task = self.hass.async_create_task(
+        self._lyrics_task = self._async_spawn(
             self._run_lyrics(
                 key,
                 active.artist or "",
@@ -276,7 +276,8 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
                 active.album,
                 active.duration,
                 providers,
-            )
+            ),
+            f"{DOMAIN}_lyrics",
         )
 
     def _sync_lyrics_state(self, active: ActiveSource | None) -> None:
@@ -578,7 +579,7 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
         def _on_state(event: Event) -> None:
             if not self._tracking_enabled:
                 return
-            self.hass.async_create_task(self.async_request_refresh())
+            self._async_spawn(self.async_request_refresh(), f"{DOMAIN}_source_refresh")
 
         self._unsub_state = async_track_state_change_event(self.hass, entities, _on_state)
 
@@ -1018,7 +1019,7 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
                 if self._prefetch_task is asyncio.current_task():
                     self._prefetch_task = None
 
-        self._prefetch_task = self.hass.async_create_task(_job())
+        self._prefetch_task = self._async_spawn(_job(), f"{DOMAIN}_prefetch")
 
     async def async_set_lyrics_enabled(self, enabled: bool) -> None:
         """Toggle lyrics fetch/display (live; no Cast restart)."""
@@ -1245,16 +1246,31 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
             if self._cast_start_task is asyncio.current_task():
                 self._cast_start_task = None
 
+    def _async_spawn(self, coro: Any, name: str) -> asyncio.Task[Any]:
+        """Schedule work that must not hold Home Assistant on startup.
+
+        Tasks created with ``async_create_task`` while Core is not yet
+        running are tracked. Bootstrap's wrap-up waits for every tracked
+        task, so a TV or network call that never returns stays on
+        "Wrapping up startup". Background tasks are not waited on and are
+        cancelled when the config entry unloads. Once Core is running, a
+        normal task keeps ``async_block_till_done`` in step with the work.
+        """
+        if self.hass.state is CoreState.running:
+            return self.hass.async_create_task(coro, name)
+        create = getattr(self.entry, "async_create_background_task", None)
+        if callable(create):
+            return create(self.hass, coro, name)
+        return self.hass.async_create_background_task(coro, name)
+
     def _async_create_cast_start_task(self, coro: Any) -> asyncio.Task[Any]:
         """Schedule wake/launch/verify off the switch turn_on path.
 
-        A normal task, not ``async_create_background_task``. Those start
-        eagerly and ``async_block_till_done`` does not wait for them, so the
-        Cast ``turn_on`` ran inside the switch call again. The coroutine
-        yields once before the slow work, and stop/shutdown cancel this task.
+        The coroutine yields once before the slow work, so turn_on returns
+        before the display is contacted. During startup the task is a
+        background task; see :meth:`_async_spawn`.
         """
-        name = f"{DOMAIN}_cast_start"
-        return self.hass.async_create_task(coro, name)
+        return self._async_spawn(coro, f"{DOMAIN}_cast_start")
 
     async def _async_cast_start_job(
         self,
@@ -1391,7 +1407,7 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
                     "Cast display %s unavailable — clearing SpinJam cast session",
                     self._cast_display,
                 )
-                self.hass.async_create_task(self.async_stop())
+                self._async_spawn(self.async_stop(), f"{DOMAIN}_cast_stop")
                 return
             # Samsung TVs do not report the Lovelace app name. Ending the
             # session on app_name would turn the switch off as soon as the
@@ -1408,7 +1424,7 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
                     self._cast_display,
                     app,
                 )
-                self.hass.async_create_task(self.async_stop())
+                self._async_spawn(self.async_stop(), f"{DOMAIN}_cast_stop")
 
         self._unsub_cast_display = async_track_state_change_event(
             self.hass, [self._cast_display], _on_display
@@ -1427,7 +1443,7 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
 
         @callback
         def _tick(_now: datetime) -> None:
-            self.hass.async_create_task(self._async_recast_tick())
+            self._async_spawn(self._async_recast_tick(), f"{DOMAIN}_recast")
 
         self._unsub_recast = async_track_time_interval(
             self.hass, _tick, timedelta(seconds=interval)
@@ -1487,7 +1503,9 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
         previous = self._frame_art_task
         if previous is not None and not previous.done():
             previous.cancel()
-        self._frame_art_task = self.hass.async_create_task(self._async_sync_frame_art())
+        self._frame_art_task = self._async_spawn(
+            self._async_sync_frame_art(), f"{DOMAIN}_frame_art"
+        )
 
     async def _async_sync_frame_art(self) -> None:
         """Upload the current cover, or leave Art Mode when lyrics come back."""

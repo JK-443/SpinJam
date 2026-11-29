@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from .const import (
     CONF_DASHBOARD_PATH,
     CONF_LYRIC_OFFSET_MS,
+    CONF_RECAST_ON_STARTUP,
     CONF_VIEW_PATH,
     DEFAULT_DASHBOARD_PATH,
     DEFAULT_VIEW_PATH,
@@ -65,12 +66,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     _async_register_services(hass)
-    try:
-        from .dashboard import async_upgrade_configured_dashboard
-
-        await async_upgrade_configured_dashboard(hass, entry)
-    except Exception:  # noqa: BLE001 — dashboard upgrade must not block setup
-        _LOGGER.warning("SpinJam dashboard upgrade failed", exc_info=True)
     return True
 
 
@@ -125,6 +120,16 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         async_remove_legacy_tracking_switch(hass)
         hass.config_entries.async_update_entry(entry, version=3)
         _LOGGER.info("Migrated SpinJam config entry to version 3")
+        version = 3
+
+    if version < 4:
+        # v4: Cast no longer restarts with Home Assistant. Drop the option.
+        for bag in (data, options):
+            bag.pop(CONF_RECAST_ON_STARTUP, None)
+        hass.config_entries.async_update_entry(
+            entry, data=data, options=options, version=4
+        )
+        _LOGGER.info("Migrated SpinJam config entry to version 4")
 
     return True
 

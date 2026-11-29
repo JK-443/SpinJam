@@ -14,7 +14,6 @@ from custom_components.spinjam.const import (
     CONF_HD_ARTWORK,
     CONF_LYRICS_ENABLED,
     CONF_PREFETCH,
-    CONF_RECAST_ON_STARTUP,
     CONF_RECAST_WHILE_PLAYING,
     CONF_SOURCE_PLAYERS,
     CONF_SYNC_OFFSET_MS,
@@ -42,7 +41,6 @@ def _entry(**overrides):
         CONF_SYNC_OFFSET_MS: 0,
         CONF_RECAST_WHILE_PLAYING: False,
         CONF_BUILTIN_CASTING: True,
-        CONF_RECAST_ON_STARTUP: False,
         CONF_HD_ARTWORK: False,
         CONF_PREFETCH: False,
     }
@@ -308,10 +306,13 @@ async def test_tracking_off_stops_cast(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.asyncio
-async def test_recast_on_startup_option(hass: HomeAssistant) -> None:
+async def test_cast_switch_stays_off_when_it_was_on_before_restart(
+    hass: HomeAssistant,
+) -> None:
+    """A restored on state must not launch a display or turn the switch on."""
     entry = _entry(
-        unique_id=f"{DOMAIN}_recast_boot",
-        **{CONF_RECAST_ON_STARTUP: True},
+        unique_id=f"{DOMAIN}_no_boot_cast",
+        **{"recast_on_startup": True},
     )
     entry.add_to_hass(hass)
     mock_restore_cache(hass, [State("switch.spinjam_cast", STATE_ON)])
@@ -323,28 +324,27 @@ async def test_recast_on_startup_option(hass: HomeAssistant) -> None:
             return_value=AsyncMock(fetch=AsyncMock(return_value=None)),
         ),
         patch(
-            "custom_components.spinjam.coordinator.async_wake_display",
-            new_callable=AsyncMock,
-            return_value=True,
-        ),
-        patch(
             "custom_components.spinjam.coordinator.async_show_now_playing",
             new_callable=AsyncMock,
             return_value=True,
         ) as show,
         patch(
-            "custom_components.spinjam.coordinator.async_wait_for_lovelace_app",
+            "custom_components.spinjam.coordinator.async_launch_tizen_app",
             new_callable=AsyncMock,
             return_value=True,
-        ),
+        ) as launch,
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-    assert show.await_count >= 1
+    show.assert_not_awaited()
+    launch.assert_not_awaited()
     cast_state = hass.states.get("switch.spinjam_cast")
     assert cast_state is not None
-    assert cast_state.state == STATE_ON
+    assert cast_state.state == STATE_OFF
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    assert coordinator.cast_active is False
+    assert coordinator.tracking_enabled is False
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     await hass.async_stop()
@@ -391,7 +391,6 @@ async def test_options_schema_includes_builtin_casting() -> None:
     from custom_components.spinjam.const import (
         CONF_BUILTIN_CASTING,
         CONF_POWER_OFF_DISPLAY_ON_STOP,
-        CONF_RECAST_ON_STARTUP,
     )
 
     schema = _schema(options=True)
@@ -408,12 +407,11 @@ async def test_options_schema_includes_builtin_casting() -> None:
             "view_path": "now",
             "recast_while_playing": True,
             "recast_interval": 45,
-            "recast_on_startup": True,
             "power_off_display_on_stop": True,
         }
     )
     assert data[CONF_BUILTIN_CASTING] is False
-    assert data[CONF_RECAST_ON_STARTUP] is True
+    assert "recast_on_startup" not in data
     assert data[CONF_POWER_OFF_DISPLAY_ON_STOP] is True
 
 
@@ -464,6 +462,6 @@ def test_cast_switch_is_restore_entity() -> None:
     from custom_components.spinjam import switch as switch_mod
     from custom_components.spinjam.switch import SpinJamCastSwitch, SpinJamLyricsSwitch
 
-    assert issubclass(SpinJamCastSwitch, RestoreEntity)
+    assert not issubclass(SpinJamCastSwitch, RestoreEntity)
     assert issubclass(SpinJamLyricsSwitch, RestoreEntity)
     assert not hasattr(switch_mod, "SpinJamTrackingSwitch")

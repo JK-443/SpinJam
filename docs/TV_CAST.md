@@ -90,9 +90,10 @@ Settings → Devices & services → SpinJam → Configure:
 - **Frame Art Mode when lyrics are off:** off (default). See below.
 - **Cast dashboard path:** `spinjam-tv` (default; must contain a hyphen)
 - **Cast view path:** `now` (default)
-- **Re-cast while playing:** on (default) — recovers dropped Cast sessions
-- **Recast on startup:** off (default). Cast sessions do not survive HA restart; leave this off unless you want SpinJam to call start again when the Cast switch was previously on.
+- **Re-cast while playing:** on (default) — recovers dropped Cast sessions on a Google Cast display. Samsung TVs are not relaunched on that interval.
 - **Power off display when stopping:** off (default). `media_player.turn_off` on the Cast entity quits the app but usually leaves a Chromecast-built-in TV on; enable this to also power off via the device’s `remote.*` entity when available.
+
+`switch.spinjam_cast` is off after every Home Assistant restart. SpinJam does not launch a display during startup. Turn the switch on, or call `spinjam.start`, when you want the session.
 - **Lyric display offset (ms):** positive = lyrics appear **later** (see below)
 
 ## Entities
@@ -101,7 +102,7 @@ Device page order: **Cast**, **Display**, **Source**, **Lyrics**, **Now Playing*
 
 | Entity | Behaviour |
 | --- | --- |
-| `switch.spinjam_cast` | On → wake the selected display, cast Lovelace or launch the Tizen app, enable tracking (`spinjam.start`). Off → quit Cast, or send Home on a Samsung TV, then disable tracking and clear now-playing (`spinjam.stop`). Tracking follows this switch. |
+| `switch.spinjam_cast` | On → wake the selected display, cast Lovelace or launch the Tizen app, enable tracking (`spinjam.start`). Off → quit Cast, or send Home on a Samsung TV, then disable tracking and clear now-playing (`spinjam.stop`). Tracking follows this switch. Off after every restart. |
 | `select.spinjam_display` | Which configured display to use. Options are friendly names of the Cast and Samsung TV entities you picked. A restored entity id still selects the same display. |
 | `select.spinjam_source` | `Automatic` (default) or one configured player by friendly name, plus the vinyl player when configured. A fixed choice is the only now-playing source. Restored across restarts. Options refresh when sources change. |
 | `switch.spinjam_lyrics` | Off stops lyric fetches and switches the TV card live to one full-width stage. On restores the two-panel lyrics layout. Restored; default on. No Cast restart. |
@@ -256,7 +257,7 @@ Install the library in the Home Assistant environment if you want this, for exam
 
 ## Known limitations
 
-- Dashboard/view must exist before the first `spinjam.start` (use `spinjam.create_dashboard` or create manually; path needs a hyphen).
+- Dashboard/view must exist before the first Cast `spinjam.start` (call `spinjam.create_dashboard`, which also refreshes an existing dashboard, or create it manually; path needs a hyphen). Startup does not write the dashboard. The Samsung app does not use it.
 - Cast requires an HTTPS external URL. The Tizen app can load HTTP on the LAN.
 - Displays must be Google Cast or Samsung TV entities. Other `media_player` platforms are skipped for the built-in launch.
 - Re-cast briefly reloads the Lovelace view on Cast devices (possible flash every N seconds). Samsung TVs are not re-launched on that interval.

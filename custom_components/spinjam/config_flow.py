@@ -27,7 +27,6 @@ from .const import (
     CONF_POWER_OFF_DISPLAY_ON_STOP,
     CONF_PREFETCH,
     CONF_RECAST_INTERVAL,
-    CONF_RECAST_ON_STARTUP,
     CONF_RECAST_WHILE_PLAYING,
     CONF_SOURCE_PLAYERS,
     CONF_SYNC_OFFSET_MS,
@@ -47,7 +46,6 @@ from .const import (
     DEFAULT_POWER_OFF_DISPLAY_ON_STOP,
     DEFAULT_PREFETCH,
     DEFAULT_RECAST_INTERVAL,
-    DEFAULT_RECAST_ON_STARTUP,
     DEFAULT_RECAST_WHILE_PLAYING,
     DEFAULT_SYNC_OFFSET_MS,
     DEFAULT_VIEW_PATH,
@@ -250,10 +248,6 @@ def _schema(defaults: dict[str, Any] | None = None, *, options: bool = False) ->
             default=defaults.get(CONF_RECAST_INTERVAL, DEFAULT_RECAST_INTERVAL),
         )] = _seconds_selector(15, 300)
         fields[vol.Required(
-            CONF_RECAST_ON_STARTUP,
-            default=defaults.get(CONF_RECAST_ON_STARTUP, DEFAULT_RECAST_ON_STARTUP),
-        )] = _boolean_selector()
-        fields[vol.Required(
             CONF_POWER_OFF_DISPLAY_ON_STOP,
             default=defaults.get(
                 CONF_POWER_OFF_DISPLAY_ON_STOP, DEFAULT_POWER_OFF_DISPLAY_ON_STOP
@@ -382,7 +376,7 @@ async def _async_validate_cast_displays(
 class SpinJamConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for SpinJam."""
 
-    VERSION = 3
+    VERSION = 4
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None):
         if self._async_current_entries():

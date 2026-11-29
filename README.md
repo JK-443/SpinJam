@@ -54,7 +54,7 @@ Copy `custom_components/spinjam` into your HA `config/custom_components/spinjam`
 ### Cast the now-playing view (one-time)
 
 1. Ensure **Google Cast** is set up and HA has an HTTPS **External URL**.  
-2. Call `spinjam.create_dashboard` (or manually create Lovelace path `spinjam-tv` with panel view `now` — HA requires a hyphen in the path). Full steps: [`docs/TV_CAST.md`](docs/TV_CAST.md).  
+2. Call `spinjam.create_dashboard` when you want the Cast dashboard created or refreshed (or create Lovelace path `spinjam-tv` with panel view `now` yourself — HA requires a hyphen in the path). Startup does not write it. Full steps: [`docs/TV_CAST.md`](docs/TV_CAST.md).  
 3. Configure SpinJam options: Cast displays + dashboard/view paths (defaults `spinjam-tv` / `now`).  
 4. Use `switch.spinjam_cast`, or `spinjam.start` / `spinjam.stop` (or automate on Port Line-in).
 
@@ -68,12 +68,12 @@ Install the Tizen app from [`tizen/`](tizen/README.md) (developer mode, your own
 
 | Entity | Role |
 | --- | --- |
-| `switch.spinjam_cast` | **On/off.** On = wake + show the dashboard (Cast or the Samsung Tizen app) + tracking (`spinjam.start`); off = quit Cast or send Home on a Samsung TV, tracking off, clear now-playing (`spinjam.stop`). Tracking is derived from this switch. The old `switch.spinjam_tracking` entity is removed on upgrade. |
+| `switch.spinjam_cast` | **On/off.** On = wake + show the dashboard (Cast or the Samsung Tizen app) + tracking (`spinjam.start`); off = quit Cast or send Home on a Samsung TV, tracking off, clear now-playing (`spinjam.stop`). Tracking is derived from this switch. It starts **off** after every Home Assistant restart and does not resume a previous session. The old `switch.spinjam_tracking` entity is removed on upgrade. |
 | `select.spinjam_display` | Which configured Cast or Samsung TV display to use. Options are friendly names (area or entity id if two share a name). The stored selection stays the media_player entity id. |
 | `select.spinjam_source` | **Source.** `Automatic` (default) ranks configured players (playing over paused, sticky within a track). Any other option follows only that player, including the vinyl player when one is configured. Restored across restarts. |
 | `switch.spinjam_lyrics` | On (default) fetches/shows the two-panel lyrics layout. Off switches live to one full-width stage (blurred cover, centred art, title, artist, album, slim progress) and sets `lyrics_status` to `disabled`. No Cast restart. |
 
-Options: **Built-in display launch** (default on) — when off, start/stop and the Cast switch only fire `spinjam_start` / `spinjam_stop` so you can drive the TV from your own automations. **Recast on startup** (default off) — only then will a previously-on Cast switch launch again after an HA restart. **Tizen application id** stays blank until you set the id from your Samsung certificate. **Frame Art Mode** (default off) uploads the cover when lyrics are off. **Fallback lyrics providers** (default lyrics.ovh) run in list order after LRCLIB misses. QQ Music is an unofficial endpoint, for personal use, and is off until selected. It can return synced lyrics; lyrics.ovh returns plain text.
+Options: **Built-in display launch** (default on) — when off, start/stop and the Cast switch only fire `spinjam_start` / `spinjam_stop` so you can drive the TV from your own automations. Casting never starts by itself after a restart. **Tizen application id** stays blank until you set the id from your Samsung certificate. **Frame Art Mode** (default off) uploads the cover when lyrics are off. **Fallback lyrics providers** (default lyrics.ovh) run in list order after LRCLIB misses. QQ Music is an unofficial endpoint, for personal use, and is off until selected. It can return synced lyrics; lyrics.ovh returns plain text.
 
 ### Lyrics lookup
 

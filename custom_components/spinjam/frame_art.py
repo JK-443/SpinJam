@@ -12,6 +12,7 @@ logs a warning and skips the upload. This does not start a pairing popup.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -19,12 +20,21 @@ from aiohttp import ClientError, ClientTimeout
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .const import FRAME_ART_SOCKET_TIMEOUT_SEC, FRAME_ART_TIMEOUT_SEC
+
 _LOGGER = logging.getLogger(__name__)
 
 _ART_PORT = 8002
 _MAX_IMAGE_BYTES = 8 * 1024 * 1024
 _FETCH_TIMEOUT = ClientTimeout(total=10, connect=3, sock_read=8)
 _MISSING_LIBRARY_LOGGED = False
+
+
+class _MissingLibrary:
+    """Sentinel: the optional art package is not installed."""
+
+
+_MISSING_LIBRARY = _MissingLibrary()
 
 
 def image_file_type(data: bytes) -> str | None:
@@ -143,7 +153,21 @@ def _content_id(uploaded: Any) -> str | None:
 
 
 def _open_art(client_cls: Any, host: str, token: str) -> Any:
-    return client_cls(host, _ART_PORT, token=token, name="SpinJam")
+    """Open the art websocket. Pass a socket timeout when the client accepts one.
+
+    ``samsungtvws`` connects synchronously. Without a timeout that connect
+    can block the worker thread until the TV answers.
+    """
+    try:
+        return client_cls(
+            host,
+            _ART_PORT,
+            token=token,
+            name="SpinJam",
+            timeout=FRAME_ART_SOCKET_TIMEOUT_SEC,
+        )
+    except TypeError:
+        return client_cls(host, _ART_PORT, token=token, name="SpinJam")
 
 
 def push_cover_sync(
@@ -239,10 +263,6 @@ async def _async_with_tv(
     entity_id: str,
     worker: Any,
 ) -> Any:
-    client = load_tv_client()
-    if client is None:
-        warn_missing_library()
-        return None
     connection = samsungtv_host_and_token(hass, entity_id)
     if connection is None:
         _LOGGER.warning(
@@ -252,7 +272,27 @@ async def _async_with_tv(
         )
         return None
     host, token = connection
-    return await hass.async_add_executor_job(worker, client, host, token)
+
+    def _run() -> Any:
+        # Import and the websocket both do blocking I/O. Keep them off the loop.
+        client = load_tv_client()
+        if client is None:
+            return _MISSING_LIBRARY
+        return worker(client, host, token)
+
+    try:
+        async with asyncio.timeout(FRAME_ART_TIMEOUT_SEC):
+            result = await hass.async_add_executor_job(_run)
+    except TimeoutError:
+        _LOGGER.warning("Frame Art Mode timed out talking to %s", entity_id)
+        return None
+    except Exception:  # noqa: BLE001 — a failed TV socket must not escape
+        _LOGGER.warning("Frame Art Mode failed for %s", entity_id, exc_info=True)
+        return None
+    if result is _MISSING_LIBRARY:
+        warn_missing_library()
+        return None
+    return result
 
 
 async def async_push_cover(

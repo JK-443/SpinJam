@@ -31,7 +31,7 @@
     "step": {
       "init": {
         "title": "SpinJam options",
-        "description": "Update sources, displays, lyric timing, and display options. Defaults: dashboard_path=spinjam-tv, view_path=now. Displays may be Google Cast or Samsung TV media players. Call spinjam.create_dashboard once or create the dashboard manually (see docs/TV_CAST.md). Fallback lyrics providers run in list order after LRCLIB. QQ Music is an unofficial endpoint, for personal use.",
+        "description": "Update sources, displays, lyric timing, and display options. Defaults: dashboard_path=spinjam-tv, view_path=now. Displays may be Google Cast or Samsung TV media players. Call spinjam.create_dashboard to create or refresh the Cast dashboard; startup does not write it (see docs/TV_CAST.md). Fallback lyrics providers run in list order after LRCLIB. QQ Music is an unofficial endpoint, for personal use.",
         "data": {
           "name": "Name",
           "source_players": "Source media players",
@@ -48,7 +48,6 @@
           "view_path": "Cast view path",
           "recast_while_playing": "Re-cast while playing (session drop recovery)",
           "recast_interval": "Re-cast interval (seconds)",
-          "recast_on_startup": "Re-cast on Home Assistant restart if Cast was on",
           "power_off_display_on_stop": "Power off display when stopping (default off; Cast quit leaves TV on)",
           "hd_artwork": "High-resolution album art (iTunes / Cover Art Archive)",
           "prefetch": "Prefetch next-track art and lyrics when the queue exposes them",
@@ -95,7 +94,7 @@
     },
     "create_dashboard": {
       "name": "Create SpinJam dashboard",
-      "description": "Create the Lovelace dashboard or upgrade it in place: add Cast, Display, Source, and Lyrics tiles and remove the retired tracking tile without duplicating cards or editing cards you added.",
+      "description": "Create the Lovelace Cast dashboard, or refresh one that already exists. This is the only dashboard write; startup never creates or rewrites it. Adds Cast, Display, Source, and Lyrics tiles and removes the retired tracking tile without duplicating cards or editing cards you added.",
       "fields": {
         "dashboard_path": {
           "name": "Dashboard path",
