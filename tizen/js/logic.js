@@ -7,7 +7,8 @@
  *   media_title, media_artist, media_album_name
  *   media_position, media_position_updated_at, media_duration
  *   entity_picture, artwork_hd, artwork_next
- *   lyric_lines[{t, text, words?: [{t, text}]}]  — t is seconds from the start
+ *   lyric_lines[{t, text, end?, words?: [{t, text, end?}]}]
+ *     t and end are seconds from the start. words are word or syllable pieces.
  *   lyric_offset_ms, lyrics_enabled, lyrics_status, lyrics_source, lyric_current
  * Lyrics switch state is "on" / "off". Lyric delay number state is milliseconds
  * (positive = lyrics later). The number wins over lyric_offset_ms when it is set.
@@ -262,6 +263,13 @@
     return finite(fromAttr) ? fromAttr : 0;
   }
 
+  function copyWord(word) {
+    var text = String(word.text || "");
+    var copy = { t: Number(word.t), text: text };
+    if (word.end != null && finite(Number(word.end))) copy.end = Number(word.end);
+    return copy;
+  }
+
   function parseLyricLines(raw) {
     if (!raw || !raw.length) return [];
     var out = [];
@@ -276,13 +284,56 @@
         for (w = 0; w < row.words.length; w += 1) {
           var word = row.words[w];
           if (!word) continue;
-          words.push({ t: Number(word.t), text: String(word.text || "") });
+          words.push(copyWord(word));
         }
         if (!words.length) words = null;
       }
-      out.push({ t: Number(row.t), text: String(row.text), words: words });
+      var line = { t: Number(row.t), text: String(row.text), words: words };
+      if (row.end != null && finite(Number(row.end))) line.end = Number(row.end);
+      out.push(line);
     }
     return out;
+  }
+
+  function syllableFragment(text) {
+    var core = String(text || "").replace(/\s+$/, "");
+    return core.length > 1 && core.charAt(core.length - 1) === "-";
+  }
+
+  function sweepEnd(line, nextStart) {
+    if (finite(line.end)) return line.end;
+    var est = Math.min(9, Math.max(1.6, String(line.text || "").length * 0.085));
+    if (finite(nextStart)) return Math.min(nextStart, line.t + est * 1.6);
+    return line.t + est;
+  }
+
+  function fillPercent(start, end, pos) {
+    var span = end - start;
+    var p = span > 0 ? (pos - start) / span : (pos >= start ? 1 : 0);
+    if (p < 0) p = 0;
+    if (p > 1) p = 1;
+    return Math.round(p * 1000) / 10;
+  }
+
+  /* Karaoke fill for one line. fills[] matches words, or one value for a line sweep. */
+  function lyricSweep(line, nextStart, pos) {
+    if (!line || !finite(line.t) || !finite(pos)) return null;
+    var end = sweepEnd(line, nextStart);
+    var fills = [];
+    var k;
+    if (line.words && line.words.length) {
+      for (k = 0; k < line.words.length; k += 1) {
+        var word = line.words[k];
+        var ws = word.t;
+        var we = finite(word.end)
+          ? word.end
+          : (k + 1 < line.words.length ? line.words[k + 1].t : end);
+        fills.push(fillPercent(ws, we, pos));
+      }
+    } else {
+      fills.push(fillPercent(line.t, end, pos));
+    }
+    return { done: pos >= end, fills: fills };
   }
 
   function hasTimedLines(lines) {
@@ -299,8 +350,17 @@
     var out = [];
     function add(line) {
       var key = (finite(line.t) ? "t" + line.t : "x") + "\n" + line.text;
-      if (seen[key]) return;
-      seen[key] = true;
+      var prior = seen[key];
+      if (prior) {
+        var incomingWords = line.words && line.words.length;
+        var keptWords = prior.line.words && prior.line.words.length;
+        if (incomingWords && !keptWords) {
+          out[prior.index] = line;
+          seen[key] = { index: prior.index, line: line };
+        }
+        return;
+      }
+      seen[key] = { index: out.length, line: line };
       out.push(line);
     }
     var i;
@@ -583,6 +643,8 @@ PlaybackClock.prototype.debug = function () {
     presentation: presentation,
     lyricOffsetMs: lyricOffsetMs,
     parseLyricLines: parseLyricLines,
+    syllableFragment: syllableFragment,
+    lyricSweep: lyricSweep,
     hasTimedLines: hasTimedLines,
     mergeLyricLines: mergeLyricLines,
     lineIndexAt: lineIndexAt,

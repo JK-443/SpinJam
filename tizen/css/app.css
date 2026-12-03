@@ -325,6 +325,33 @@ button#open {
   transform: scale(1.16);
 }
 
+#lyric-list li .fill,
+#lyric-list li .w {
+  color: rgba(255, 255, 255, 0.92);
+  white-space: pre;
+}
+
+#lyric-list li .syl {
+  white-space: nowrap;
+}
+
+#lyric-list li.cur .fill,
+#lyric-list li.cur .w {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  background-image: -webkit-linear-gradient(left, #ffffff 0%, #ffffff var(--p, 0%), rgba(255, 255, 255, 0.42) var(--p, 0%), rgba(255, 255, 255, 0.42) 100%);
+  background-image: linear-gradient(90deg, #ffffff 0%, #ffffff var(--p, 0%), rgba(255, 255, 255, 0.42) var(--p, 0%), rgba(255, 255, 255, 0.42) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+#lyric-list li.cur.done .fill,
+#lyric-list li.cur.done .w {
+  color: #ffffff;
+  -webkit-text-fill-color: #ffffff;
+  background-image: none;
+}
+
 .msg {
   position: absolute;
   top: 18%;

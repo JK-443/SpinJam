@@ -1,12 +1,20 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+from custom_components.spinjam.const import LYRICS_CACHE_VERSION
 from custom_components.spinjam.lyrics import (
     LyricsCache,
+    _lrclib_result,
     line_at,
     lines_payload,
     parse_lrc,
+    parse_lyricsfile,
     parse_word_tags,
 )
+
+_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "lrclib"
 
 
 def test_parse_lrc_and_line_at() -> None:
@@ -85,6 +93,98 @@ def test_lines_payload_windows_around_position() -> None:
     texts = [row["text"] for row in payload]
     assert "Line 100" in texts
     assert "Line 0" not in texts
+
+
+def test_parse_lyricsfile_word_times_and_syllable_fragments() -> None:
+    """LRCLIB lyricsfile words map to seconds. 'Ram-' and 'pa-' stay glued."""
+    rows = json.loads((_FIXTURES / "search_with_word_sync.json").read_text(encoding="utf-8"))
+    word_sync = next(row for row in rows if row.get("hasWordSync") and row["duration"] == 186)
+    lines = parse_lyricsfile(word_sync["lyricsfile"])
+    assert [line.text for line in lines] == ["Hold the lantern", "Ram-pa-pam", "Goodnight"]
+    assert lines[0].start == 1.2
+    assert lines[0].end == 2.8
+    assert [(word.text, word.start, word.end) for word in lines[0].words] == [
+        ("Hold ", 1.2, 1.7),
+        ("the ", 1.7, 1.9),
+        ("lantern", 1.9, 2.8),
+    ]
+    assert [word.text for word in lines[1].words] == ["Ram-", "pa-", "pam"]
+    assert "".join(word.text for word in lines[1].words) == "Ram-pa-pam"
+    payload = lines_payload(lines)
+    assert payload is not None
+    assert payload[0]["words"][0] == {"t": 1.2, "text": "Hold ", "end": 1.7}
+    assert payload[1]["t"] == 4.0
+    assert payload[1]["end"] == 4.9
+
+
+def test_lyricsfile_words_beat_enhanced_lrc_and_bad_yaml_falls_back() -> None:
+    rows = json.loads((_FIXTURES / "search_with_word_sync.json").read_text(encoding="utf-8"))
+    word_sync = next(row for row in rows if row["id"] == 1002)
+    chosen = _lrclib_result(word_sync)
+    assert chosen is not None
+    assert chosen.lines[0].text == "Hold the lantern"
+    assert chosen.lines[0].words[0].text == "Hold "
+
+    line_only = json.loads((_FIXTURES / "get_line_only.json").read_text(encoding="utf-8"))
+    from_lrc = _lrclib_result(line_only)
+    assert from_lrc is not None
+    assert [line.text for line in from_lrc.lines] == [
+        "Hold the line",
+        "Ram-pa-pam",
+        "Stay a while",
+    ]
+    assert from_lrc.lines[0].words == ()
+
+    broken = {
+        "duration": 180,
+        "hasWordSync": True,
+        "syncedLyrics": "[00:02.00] Fallback line",
+        "lyricsfile": "version: '1.0'\nlines: [",
+    }
+    fallback = _lrclib_result(broken)
+    assert fallback is not None
+    assert fallback.lines[0].text == "Fallback line"
+    assert fallback.lines[0].words == ()
+
+
+def test_bare_word_tokens_gain_spaces_but_syllables_do_not() -> None:
+    raw = """
+version: '1.0'
+metadata:
+  title: Paper Lantern
+  artist: Northwind
+lines:
+  - text: Hold the lantern
+    start_ms: 0
+    words:
+      - text: Hold
+        start_ms: 0
+      - text: the
+        start_ms: 400
+      - text: lantern
+        start_ms: 700
+  - text: Rampapam
+    start_ms: 2000
+    words:
+      - text: Ram-
+        start_ms: 2000
+      - text: pa-
+        start_ms: 2200
+      - text: pam
+        start_ms: 2400
+"""
+    lines = parse_lyricsfile(raw)
+    assert [word.text for word in lines[0].words] == ["Hold ", "the ", "lantern"]
+    assert "".join(word.text for word in lines[0].words) == "Hold the lantern"
+    assert [word.text for word in lines[1].words] == ["Ram-", "pa-", "pam"]
+    assert lines[1].text == "Rampapam"
+
+
+def test_lyrics_cache_key_version_drops_line_only_entries() -> None:
+    assert LYRICS_CACHE_VERSION >= 2
+    key = LyricsCache.key("Northwind", "Paper Lantern", "Harbor Lights", 184)
+    assert key.startswith(f"v{LYRICS_CACHE_VERSION}|")
+    assert key.endswith("northwind|paper lantern|harbor lights|184")
 
 
 def test_lyrics_cache_lru() -> None:

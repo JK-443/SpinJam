@@ -164,6 +164,9 @@ QQMUSIC_SEARCH_API = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp"
 QQMUSIC_LYRIC_API = "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg"
 LYRICSOVH_API = "https://api.lyrics.ovh/v1"
 LYRICS_CACHE_SIZE = 64
+# Bump when a cached lyric payload would hide newer word timings.
+# v2: Lyricsfile word/syllable sync (v1 entries are line-only).
+LYRICS_CACHE_VERSION = 2
 LYRICS_REQUEST_TIMEOUT = 6.0
 LYRICS_BUDGET_SEC = 12.0
 LYRICS_NOT_FOUND_TTL_SEC = 6 * 60 * 60

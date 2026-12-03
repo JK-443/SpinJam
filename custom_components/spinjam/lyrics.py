@@ -1,6 +1,8 @@
 """Lyrics lookup: LRCLIB, then optional QQ Music / lyrics.ovh fallbacks.
 
-Parsing is regex-only. HTTP uses the shared aiohttp session from Home Assistant.
+LRCLIB word timings come from the Lyricsfile YAML (``lines[].words``). Enhanced
+LRC ``<mm:ss.xx>`` tags remain the fallback. HTTP uses the shared aiohttp
+session from Home Assistant. PyYAML ships with Home Assistant.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from typing import Any
 from urllib.parse import quote
 
 from aiohttp import ClientError, ClientTimeout
+import yaml
 
 from .const import (
     DEFAULT_FALLBACK_PROVIDERS,
@@ -23,6 +26,7 @@ from .const import (
     LRCLIB_SEARCH_API,
     LYRICS_BUDGET_SEC,
     LYRICS_CACHE_SIZE,
+    LYRICS_CACHE_VERSION,
     LYRICS_DURATION_TOLERANCE_SEC,
     LYRICS_NOT_FOUND_TTL_SEC,
     LYRICS_PROVIDER_FAIL_LIMIT,
@@ -79,6 +83,7 @@ _ALLOWED_FALLBACKS = (LYRICS_PROVIDER_QQMUSIC, LYRICS_PROVIDER_LYRICSOVH)
 class LyricWord:
     start: float
     text: str
+    end: float | None = None
 
 
 @dataclass(frozen=True)
@@ -86,6 +91,7 @@ class LyricLine:
     start: float
     text: str
     words: tuple[LyricWord, ...] = ()
+    end: float | None = None
 
 
 @dataclass(frozen=True)
@@ -284,10 +290,19 @@ def lines_payload(
     payload: list[dict[str, Any]] = []
     for _, line in indexed:
         item: dict[str, Any] = {"t": round(line.start, 3), "text": line.text}
+        if line.end is not None:
+            item["end"] = round(line.end, 3)
         if line.words:
-            item["words"] = [
-                {"t": round(word.start, 3), "text": word.text} for word in line.words
-            ]
+            words_out: list[dict[str, Any]] = []
+            for word in line.words:
+                word_item: dict[str, Any] = {
+                    "t": round(word.start, 3),
+                    "text": word.text,
+                }
+                if word.end is not None:
+                    word_item["end"] = round(word.end, 3)
+                words_out.append(word_item)
+            item["words"] = words_out
         payload.append(item)
     return payload
 
@@ -321,6 +336,9 @@ def _last_lyric_stamp(result: LyricsResult) -> float | None:
     last: float | None = None
     for line in result.lines:
         stamps = [line.start, *(word.start for word in line.words)]
+        if line.end is not None:
+            stamps.append(line.end)
+        stamps.extend(word.end for word in line.words if word.end is not None)
         for stamp in stamps:
             if stamp is None:
                 continue
@@ -387,9 +405,19 @@ def _closest_duration(
 
 def _scaled_line(line: LyricLine, factor: float) -> LyricLine:
     words = tuple(
-        LyricWord(start=word.start * factor, text=word.text) for word in line.words
+        LyricWord(
+            start=word.start * factor,
+            text=word.text,
+            end=None if word.end is None else word.end * factor,
+        )
+        for word in line.words
     )
-    return LyricLine(start=line.start * factor, text=line.text, words=words)
+    return LyricLine(
+        start=line.start * factor,
+        text=line.text,
+        words=words,
+        end=None if line.end is None else line.end * factor,
+    )
 
 
 # Stretch only a moderate edit mismatch. Larger gaps stay unscaled and are logged.
@@ -469,6 +497,181 @@ async def _read_payload(resp: Any) -> Any:
     return data
 
 
+_LYRICSFILE_MAX_CHARS = 500_000
+_ATTACH_PUNCT = frozenset(",.!?;:)]}%")
+_OPEN_PUNCT = frozenset("([{\"'\u201c\u2018")
+
+
+def _syllable_fragment(text: str) -> bool:
+    """True for a timed piece such as ``Ram-`` or ``pa-`` that joins the next one."""
+    core = text.rstrip()
+    return len(core) > 1 and core.endswith("-")
+
+
+def _unspaced_char(ch: str) -> bool:
+    code = ord(ch)
+    return (
+        0x3040 <= code <= 0x30FF
+        or 0x3400 <= code <= 0x9FFF
+        or 0xAC00 <= code <= 0xD7AF
+        or 0xF900 <= code <= 0xFAFF
+    )
+
+
+def _sticks_without_space(text: str, nxt: str) -> bool:
+    """True when ``nxt`` should sit against ``text`` with no added space."""
+    if not text or not nxt:
+        return False
+    if text[-1].isspace() or nxt[0].isspace():
+        return True
+    if _syllable_fragment(text):
+        return True
+    if nxt[0] in _ATTACH_PUNCT or text[-1] in _OPEN_PUNCT:
+        return True
+    return _unspaced_char(text[-1]) or _unspaced_char(nxt[0])
+
+
+def _collapse_ws(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _space_word_texts(texts: list[str], line_text: str) -> list[str]:
+    """Add missing spaces between words. Syllable fragments stay glued.
+
+    Publishers that already include the space (``"Hold "``) are left alone.
+    ``Ram-`` + ``pa-`` stays ``Ram-pa-`` even when the line text drops the hyphens.
+    """
+    if not texts:
+        return texts
+    if line_text and "".join(texts) == line_text:
+        return texts
+    spaced: list[str] = []
+    for index, text in enumerate(texts):
+        nxt = texts[index + 1] if index + 1 < len(texts) else None
+        if nxt is not None and text and not _sticks_without_space(text, nxt):
+            spaced.append(text + " ")
+        else:
+            spaced.append(text)
+    joined = "".join(spaced)
+    if (
+        not line_text
+        or joined == line_text
+        or _collapse_ws(joined) == _collapse_ws(line_text)
+    ):
+        return spaced
+    return texts
+
+
+def _ms_to_seconds(value: Any) -> float | None:
+    number = _as_float(value)
+    if number is None or number < 0:
+        return None
+    return number / 1000.0
+
+
+def _optional_end_seconds(start: float, value: Any) -> float | None:
+    end = _ms_to_seconds(value)
+    if end is None or end < start:
+        return None
+    return end
+
+
+def _lines_have_words(lines: tuple[LyricLine, ...]) -> bool:
+    return any(line.words for line in lines)
+
+
+def parse_lyricsfile(raw: str | None) -> tuple[LyricLine, ...]:
+    """Parse LRCLIB Lyricsfile YAML (``lines[].words`` with ``start_ms``).
+
+    Returns line-synced lines when the file has no word timings. Karaoke uses
+    the lines that include words. Unknown versions and invalid YAML yield no
+    lines so LRC parsing can run.
+    """
+    if not isinstance(raw, str):
+        return ()
+    text = raw.strip().lstrip("\ufeff")
+    if not text or len(text) > _LYRICSFILE_MAX_CHARS:
+        return ()
+    try:
+        document = yaml.safe_load(text)
+    except yaml.YAMLError as err:
+        _LOGGER.debug("LRCLIB lyricsfile was not valid YAML: %s", err)
+        return ()
+    if not isinstance(document, dict):
+        return ()
+    if document.get("version") not in ("1.0", 1.0):
+        return ()
+    rows = document.get("lines")
+    if not isinstance(rows, list):
+        return ()
+    lines: list[LyricLine] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        start = _ms_to_seconds(row.get("start_ms"))
+        if start is None:
+            continue
+        words: list[LyricWord] = []
+        texts: list[str] = []
+        raw_words = row.get("words")
+        if isinstance(raw_words, list):
+            for piece in raw_words:
+                if not isinstance(piece, dict):
+                    continue
+                word_text = piece.get("text")
+                if not isinstance(word_text, str) or word_text == "":
+                    continue
+                word_start = _ms_to_seconds(piece.get("start_ms"))
+                if word_start is None:
+                    continue
+                words.append(
+                    LyricWord(
+                        start=word_start,
+                        text=word_text,
+                        end=_optional_end_seconds(word_start, piece.get("end_ms")),
+                    )
+                )
+                texts.append(word_text)
+        line_text = row.get("text")
+        display = line_text.strip() if isinstance(line_text, str) else ""
+        if texts:
+            spaced = _space_word_texts(texts, display)
+            if spaced != texts:
+                words = [
+                    LyricWord(start=word.start, text=spaced[index], end=word.end)
+                    for index, word in enumerate(words)
+                ]
+            if not display:
+                display = "".join(word.text for word in words).strip()
+        if not display:
+            continue
+        lines.append(
+            LyricLine(
+                start=start,
+                text=display,
+                words=tuple(words),
+                end=_optional_end_seconds(start, row.get("end_ms")),
+            )
+        )
+    lines.sort(key=lambda line: line.start)
+    return tuple(lines)
+
+
+def _record_has_word_sync(item: dict[str, Any]) -> bool:
+    """True when this LRCLIB row should beat a line-only match."""
+    raw = item.get("lyricsfile")
+    flagged = item.get("hasWordSync") is True
+    if not isinstance(raw, str) or not raw.strip():
+        return flagged
+    if not flagged and "words:" not in raw:
+        return False
+    parsed = parse_lyricsfile(raw)
+    if _lines_have_words(parsed):
+        return True
+    # Trust the flag when the file itself did not parse.
+    return flagged and not parsed
+
+
 def _lrclib_result(item: dict[str, Any]) -> LyricsResult | None:
     catalog = _as_float(item.get("duration"))
     if item.get("instrumental"):
@@ -478,8 +681,14 @@ def _lrclib_result(item: dict[str, Any]) -> LyricsResult | None:
             source=LYRICS_PROVIDER_LRCLIB,
             catalog_duration=catalog,
         )
-    synced = item.get("enhancedLyrics") or item.get("syncedLyrics")
-    lines = parse_lrc(synced if isinstance(synced, str) else None)
+    raw_file = item.get("lyricsfile")
+    file_lines = parse_lyricsfile(raw_file if isinstance(raw_file, str) else None)
+    if _lines_have_words(file_lines):
+        lines = file_lines
+    else:
+        synced = item.get("enhancedLyrics") or item.get("syncedLyrics")
+        lrc_lines = parse_lrc(synced if isinstance(synced, str) else None)
+        lines = lrc_lines or file_lines
     if not lines:
         return None
     return LyricsResult(
@@ -494,8 +703,12 @@ def pick_lrclib_match(
     title: str,
     duration: float | None,
 ) -> dict[str, Any] | None:
-    """Best LRCLIB search row: artist + cleaned title + duration, prefer synced."""
-    usable: list[dict[str, Any]] = []
+    """Best LRCLIB search row: artist + title + duration.
+
+    Word-synced rows (``hasWordSync`` / Lyricsfile words) beat line-only rows
+    inside the duration tolerance. Closest duration breaks remaining ties.
+    """
+    usable: list[tuple[bool, dict[str, Any]]] = []
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -506,21 +719,24 @@ def pick_lrclib_match(
         if not durations_match(duration, _as_float(item.get("duration"))):
             continue
         synced = item.get("enhancedLyrics") or item.get("syncedLyrics")
-        if item.get("instrumental") or (isinstance(synced, str) and synced.strip()):
-            usable.append(item)
+        has_lrc = isinstance(synced, str) and synced.strip()
+        word_sync = _record_has_word_sync(item)
+        if item.get("instrumental") or has_lrc or word_sync:
+            usable.append((word_sync, item))
     if not usable:
         return None
 
-    def _rank(item: dict[str, Any]) -> tuple[int, float]:
+    def _rank(pair: tuple[bool, dict[str, Any]]) -> tuple[int, int, float]:
+        word_sync, item = pair
         synced = item.get("enhancedLyrics") or item.get("syncedLyrics")
-        has_sync = 0 if isinstance(synced, str) and synced.strip() else 1
+        has_sync = 0 if word_sync or (isinstance(synced, str) and synced.strip()) else 1
         found = _as_float(item.get("duration"))
         # Closest edit wins inside the tolerance (album length over a radio edit).
         delta = abs(found - duration) if duration is not None and found is not None else 0.0
-        return (has_sync, delta)
+        return (0 if word_sync else 1, has_sync, delta)
 
     usable.sort(key=_rank)
-    return usable[0]
+    return usable[0][1]
 
 
 def _qq_songs(payload: Any) -> list[dict[str, Any]]:
@@ -647,7 +863,7 @@ class LyricsCache:
     def key(artist: str, title: str, album: str | None, duration: float | None) -> str:
         dur = int(round(duration)) if duration else 0
         return (
-            f"{artist.strip().lower()}|{title.strip().lower()}|"
+            f"v{LYRICS_CACHE_VERSION}|{artist.strip().lower()}|{title.strip().lower()}|"
             f"{(album or '').strip().lower()}|{dur}"
         )
 
@@ -919,54 +1135,76 @@ class LrcLibClient:
             return _lrclib_result(match)
 
         far: list[LyricsResult] = []
+        # Line-only /api/get used to win immediately and hide a search hit that
+        # has word timings. Remember it and keep looking for hasWordSync.
+        line_only: LyricsResult | None = None
+
+        def _hit(found: LyricsResult) -> tuple[str, LyricsResult]:
+            self._health.ok(LYRICS_PROVIDER_LRCLIB)
+            return "hit", found
+
+        def _stop_for_budget() -> tuple[str, LyricsResult | None]:
+            if line_only is not None:
+                return _hit(line_only)
+            return self._lrclib_incomplete(saw_error)
 
         def _take(found: LyricsResult | None) -> LyricsResult | None:
+            nonlocal line_only
             if found is None:
                 return None
-            if duration_acceptable(found, duration):
+            if found.instrumental:
                 return found
-            far.append(found)
+            if not duration_acceptable(found, duration):
+                far.append(found)
+                return None
+            if any(line.words for line in found.lines):
+                return found
+            if line_only is None:
+                line_only = found
             return None
 
         result = _take(await _get(original))
         if result is not None:
-            self._health.ok(LYRICS_PROVIDER_LRCLIB)
-            return "hit", result
+            return _hit(result)
         if budget_hit:
-            return self._lrclib_incomplete(saw_error)
+            return _stop_for_budget()
 
         result = _take(
             await _search({"track_name": original, "artist_name": artist}, original)
         )
         if result is not None:
-            self._health.ok(LYRICS_PROVIDER_LRCLIB)
-            return "hit", result
+            return _hit(result)
         if budget_hit:
-            return self._lrclib_incomplete(saw_error)
+            return _stop_for_budget()
+        # One search after a line-only hit is enough. Keep going only when
+        # nothing acceptable has been found yet (cleaned title, then free text).
+        if line_only is not None:
+            return _hit(line_only)
 
         if cleaned and cleaned.casefold() != original.casefold():
             result = _take(await _get(cleaned))
             if result is not None:
-                self._health.ok(LYRICS_PROVIDER_LRCLIB)
-                return "hit", result
+                return _hit(result)
             if budget_hit:
-                return self._lrclib_incomplete(saw_error)
+                return _stop_for_budget()
             result = _take(
                 await _search({"track_name": cleaned, "artist_name": artist}, cleaned)
             )
             if result is not None:
-                self._health.ok(LYRICS_PROVIDER_LRCLIB)
-                return "hit", result
+                return _hit(result)
             if budget_hit:
-                return self._lrclib_incomplete(saw_error)
+                return _stop_for_budget()
+            if line_only is not None:
+                return _hit(line_only)
 
         query_title = cleaned or original
         result = _take(await _search({"q": f"{artist} {query_title}"}, query_title))
         if result is not None:
-            self._health.ok(LYRICS_PROVIDER_LRCLIB)
-            return "hit", result
+            return _hit(result)
         if budget_hit:
-            return self._lrclib_incomplete(saw_error)
+            return _stop_for_budget()
+        if line_only is not None:
+            return _hit(line_only)
         if far:
             self._health.ok(LYRICS_PROVIDER_LRCLIB)
             return "off", _closest_duration(far, duration)

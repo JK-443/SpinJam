@@ -1,0 +1,12 @@
+{
+  "id": 1001,
+  "trackName": "Paper Lantern",
+  "artistName": "Northwind",
+  "albumName": "Harbor Lights",
+  "duration": 184,
+  "instrumental": false,
+  "hasWordSync": false,
+  "plainLyrics": "Hold the line\nRam-pa-pam\nStay a while\n",
+  "syncedLyrics": "[00:01.20] Hold the line\n[00:04.00] Ram-pa-pam\n[03:04.00] Stay a while\n",
+  "lyricsfile": "version: '1.0'\nmetadata:\n  title: Paper Lantern\n  artist: Northwind\n  album: Harbor Lights\n  duration_ms: 184000\nlines:\n  - text: Hold the line\n    start_ms: 1200\n    end_ms: 3600\n  - text: Ram-pa-pam\n    start_ms: 4000\n    end_ms: 5200\n  - text: Stay a while\n    start_ms: 184000\n    end_ms: 184000\n"
+}

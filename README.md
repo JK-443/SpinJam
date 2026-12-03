@@ -77,7 +77,7 @@ Options: **Built-in display launch** (default on) — when off, start/stop and t
 
 ### Lyrics lookup
 
-1. LRCLIB `/api/get`, then `/api/search` (artist + title, duration within 3 s, prefer synced).
+1. LRCLIB `/api/get`, then `/api/search` (artist + title, duration within 3 s). Word timings in the Lyricsfile (`hasWordSync`, `lines[].words` with `start_ms`) are preferred over line-only LRC. When `/api/get` is only line-synced, search still runs and a duration match with word sync replaces it. Enhanced `<mm:ss.xx>` tags remain the fallback. The lyrics cache key includes a version so a line-only hit is fetched again after this change.
 2. The same calls again with a cleaned title (remaster, featured artist, live, version, radio edit), then a free-text search.
 3. Each selected fallback, in order. A miss is cached for 6 hours. Timeouts and server errors are not cached.
 
@@ -90,7 +90,7 @@ Options: **Built-in display launch** (default on) — when off, start/stop and t
 3. Confirm artist/title/album/art; with lyrics enabled, check `lyric_current` / `lyric_next` / `lyric_lines`.  
 4. Services: `spinjam.identify`, `spinjam.set_sync_offset`, `spinjam.select_album`, `spinjam.clear_lock`, `spinjam.start`, `spinjam.stop`.
 5. Device page order: Cast, Display, Source, Lyrics, Now Playing. Configuration: Lyric offset (`number.spinjam_lyric_offset`).
-6. Attributes include `displays`, `selected_display`, `selected_source` (`Automatic` or a `media_player` entity id), `active_source`, `lyric_offset_ms`, `lyrics_duration`, `lyrics_duration_delta`, `lyric_lines` (optional `words`), `lyrics_status`, `lyrics_source`, `tracking_enabled`, `cast_active`, `artwork_hd`, `artwork_source`, `artwork_next`, `lyrics_enabled`.
+6. Attributes include `displays`, `selected_display`, `selected_source` (`Automatic` or a `media_player` entity id), `active_source`, `lyric_offset_ms`, `lyrics_duration`, `lyrics_duration_delta`, `lyric_lines` (optional `words`, each `{t, text}` plus `end` when the provider sent one), `lyrics_status`, `lyrics_source`, `tracking_enabled`, `cast_active`, `artwork_hd`, `artwork_source`, `artwork_next`, `lyrics_enabled`.
 
 ## Vinyl capture node (optional source)
 

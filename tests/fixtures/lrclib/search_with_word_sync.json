@@ -1,0 +1,37 @@
+[
+  {
+    "id": 1001,
+    "trackName": "Paper Lantern",
+    "artistName": "Northwind",
+    "albumName": "Harbor Lights",
+    "duration": 184,
+    "instrumental": false,
+    "hasWordSync": false,
+    "syncedLyrics": "[00:01.00] Line only chorus\n[00:08.00] Second line\n[03:04.00] Stay a while\n",
+    "lyricsfile": "version: '1.0'\nmetadata:\n  title: Paper Lantern\n  artist: Northwind\nlines:\n  - text: Line only chorus\n    start_ms: 1000\n  - text: Stay a while\n    start_ms: 184000\n"
+  },
+  {
+    "id": 1002,
+    "trackName": "Paper Lantern",
+    "artistName": "Northwind",
+    "albumName": "Harbor Lights",
+    "duration": 186,
+    "instrumental": false,
+    "hasWordSync": true,
+    "plainLyrics": "Hold the lantern\nRam-pa-pam\nGoodnight\n",
+    "syncedLyrics": "[00:01.20] Hold the line\n[00:04.00] Ram-pa-pam\n[03:04.00] Goodnight\n",
+    "enhancedLyrics": "[00:01.20]<00:01.20>Legacy <00:01.70>words\n[03:04.00] Goodnight\n",
+    "lyricsfile": "version: '1.0'\nmetadata:\n  title: Paper Lantern\n  artist: Northwind\n  album: Harbor Lights\n  duration_ms: 186000\n  instrumental: false\nlines:\n  - text: Hold the lantern\n    start_ms: 1200\n    end_ms: 2800\n    words:\n      - text: 'Hold '\n        start_ms: 1200\n        end_ms: 1700\n      - text: 'the '\n        start_ms: 1700\n        end_ms: 1900\n      - text: lantern\n        start_ms: 1900\n        end_ms: 2800\n  - text: Ram-pa-pam\n    start_ms: 4000\n    end_ms: 4900\n    words:\n      - text: Ram-\n        start_ms: 4000\n        end_ms: 4200\n      - text: pa-\n        start_ms: 4200\n        end_ms: 4400\n      - text: pam\n        start_ms: 4400\n        end_ms: 4900\n  - text: Goodnight\n    start_ms: 184000\n    end_ms: 186000\n    words:\n      - text: Goodnight\n        start_ms: 184000\n        end_ms: 186000\n"
+  },
+  {
+    "id": 1003,
+    "trackName": "Paper Lantern",
+    "artistName": "Northwind",
+    "albumName": "Other Edit",
+    "duration": 210,
+    "instrumental": false,
+    "hasWordSync": true,
+    "syncedLyrics": "[00:01.00] Too far away\n[03:28.00] End\n",
+    "lyricsfile": "version: '1.0'\nmetadata:\n  title: Paper Lantern\n  artist: Northwind\nlines:\n  - text: Too far away\n    start_ms: 1000\n    end_ms: 2000\n    words:\n      - text: 'Too '\n        start_ms: 1000\n        end_ms: 1400\n      - text: away\n        start_ms: 1400\n        end_ms: 2000\n  - text: End\n    start_ms: 208000\n    words:\n      - text: End\n        start_ms: 208000\n"
+  }
+]

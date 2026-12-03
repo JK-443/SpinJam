@@ -492,9 +492,37 @@
     for (i = 0; i < nextLines.length; i += 1) {
       var line = nextLines[i];
       var li = document.createElement("li");
-      var span = document.createElement("span");
-      span.textContent = line.text || "\u266a";
-      li.appendChild(span);
+      var spans = [];
+      if (line.words && line.words.length) {
+        var group = null;
+        var w;
+        for (w = 0; w < line.words.length; w += 1) {
+          var text = line.words[w].text || "";
+          var fragment = L.syllableFragment(text);
+          var span = document.createElement("span");
+          span.className = "w";
+          span.textContent = text;
+          if (fragment || group) {
+            if (!group) {
+              group = document.createElement("span");
+              group.className = "syl";
+              li.appendChild(group);
+            }
+            group.appendChild(span);
+            if (!fragment) group = null;
+          } else {
+            li.appendChild(span);
+          }
+          spans.push(span);
+        }
+      } else {
+        var fill = document.createElement("span");
+        fill.className = "fill";
+        fill.textContent = line.text || "\u266a";
+        li.appendChild(fill);
+        spans.push(fill);
+      }
+      li._spans = spans;
       lyricListEl.appendChild(li);
     }
     lineIdx = -2;
@@ -531,10 +559,37 @@
       else if (distance === 1) cls = "n1";
       else if (distance === 2) cls = "n2";
       else if (distance === 3) cls = "n3";
-      if (items[i].className !== cls) items[i].className = cls;
+      if (items[i].className !== cls) {
+        items[i].className = cls;
+        items[i]._done = false;
+      }
     }
     var glide = animate && prev >= -1 && idx >= 0 && Math.abs(idx - prev) <= 3;
     scrollLyrics(glide);
+  }
+
+  function sweepLyrics(pos) {
+    var idx = lineIdx;
+    if (idx < 0) return;
+    var li = lyricListEl.children[idx];
+    var line = lines[idx];
+    if (!li || !line) return;
+    var nextStart = idx + 1 < lines.length ? lines[idx + 1].t : NaN;
+    var sweep = L.lyricSweep(line, nextStart, pos);
+    if (!sweep) return;
+    var spans = li._spans || li.children;
+    var count = sweep.fills.length;
+    if (count > spans.length) count = spans.length;
+    var k;
+    for (k = 0; k < count; k += 1) {
+      var pct = sweep.fills[k];
+      if (spans[k]._p === pct) continue;
+      spans[k]._p = pct;
+      spans[k].style.setProperty("--p", pct + "%");
+    }
+    if (li._done === sweep.done) return;
+    li._done = sweep.done;
+    li.className = sweep.done ? "cur done" : "cur";
   }
 
   function renderLyricHighlight(animate) {
@@ -544,6 +599,7 @@
       ? L.lineIndexAt(lines, pos, lineIdx)
       : lineIdx;
     setLineIndex(idx, animate);
+    sweepLyrics(pos);
   }
 
   function renderProgress() {

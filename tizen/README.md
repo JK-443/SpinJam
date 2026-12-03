@@ -93,7 +93,7 @@ From the entity registry (`config/entity_registry/list_for_display`, platform `s
 | `lyrics` | switch | Lyrics on or off (`on` / `off`) |
 | `lyric_offset` | number | Lyric delay in milliseconds, positive = later |
 
-Now-playing attributes: `media_title`, `media_artist`, `media_album_name`, `media_position`, `media_position_updated_at`, `media_duration`, `entity_picture`, `artwork_hd`, `artwork_next`, `lyric_lines` (`t` in seconds, `text`, optional `words`), `lyric_offset_ms`, `lyrics_enabled`, `lyrics_status`, `lyrics_source`, `lyric_current`.
+Now-playing attributes: `media_title`, `media_artist`, `media_album_name`, `media_position`, `media_position_updated_at`, `media_duration`, `entity_picture`, `artwork_hd`, `artwork_next`, `lyric_lines` (`t` in seconds, `text`, optional `end`, optional `words` of `{t, text, end}`), `lyric_offset_ms`, `lyrics_enabled`, `lyrics_status`, `lyrics_source`, `lyric_current`. Word and syllable pieces fill as they are sung. A line with no `words` sweeps across the line.
 
 `lyric_lines` already carries the LRC times, so the TV does not need a separate lyrics command. The delay number is applied once on the TV. `lyric_offset_ms` is used only when that number is missing. `lyrics_enabled` is used only when the lyrics switch is missing.
 
