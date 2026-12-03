@@ -17,6 +17,7 @@ from .const import (
     SERVICE_CLEAR_LOCK,
     SERVICE_CREATE_DASHBOARD,
     SERVICE_IDENTIFY,
+    SERVICE_REGISTER_DISPLAY,
     SERVICE_SELECT_ALBUM,
     SERVICE_SET_SYNC_OFFSET,
     SERVICE_START,
@@ -281,3 +282,65 @@ def _async_register_services(hass: HomeAssistant) -> None:
             }
         ),
     )
+
+    async def handle_register_display(call: ServiceCall) -> None:
+        from .displays import register_display
+
+        register_display(
+            hass,
+            call.data["device_id"],
+            call.data["name"],
+            call.data.get("media_player"),
+        )
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_REGISTER_DISPLAY,
+        handle_register_display,
+        schema=vol.Schema(
+            {
+                vol.Required("device_id"): cv.string,
+                vol.Required("name"): cv.string,
+                vol.Optional("media_player"): cv.string,
+            }
+        ),
+    )
+    _async_register_display_command(hass)
+
+
+def _async_register_display_command(hass: HomeAssistant) -> None:
+    """Websocket heartbeat from the Tizen app: ``spinjam/register_display``."""
+    import voluptuous as vol
+    from homeassistant.components import websocket_api
+    from homeassistant.exceptions import ServiceValidationError
+    from homeassistant.helpers import config_validation as cv
+
+    from .displays import register_display
+
+    @websocket_api.websocket_command(
+        {
+            vol.Required("type"): "spinjam/register_display",
+            vol.Required("device_id"): cv.string,
+            vol.Required("name"): cv.string,
+            vol.Optional("media_player"): cv.string,
+        }
+    )
+    @websocket_api.async_response
+    async def ws_register_display(
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg: dict[str, Any],
+    ) -> None:
+        try:
+            result = register_display(
+                hass,
+                str(msg["device_id"]),
+                str(msg["name"]),
+                msg.get("media_player"),
+            )
+        except ServiceValidationError as err:
+            connection.send_error(msg["id"], "invalid_format", str(err))
+            return
+        connection.send_result(msg["id"], result)
+
+    websocket_api.async_register_command(hass, ws_register_display)

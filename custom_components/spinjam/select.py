@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant, callback, valid_entity_id
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -45,24 +45,6 @@ def _friendly_name(hass: HomeAssistant | None, entity_id: str) -> str | None:
     return str(name)
 
 
-def _area_name(hass: HomeAssistant | None, entity_id: str) -> str | None:
-    """Area name for a display, used when two displays share a friendly name."""
-    if hass is None:
-        return None
-    try:
-        from homeassistant.helpers import area_registry as ar
-        from homeassistant.helpers import entity_registry as er
-    except ImportError:
-        return None
-    entry = er.async_get(hass).async_get(entity_id)
-    if entry is None or not entry.area_id:
-        return None
-    area = ar.async_get(hass).async_get_area(entry.area_id)
-    if area is None or not area.name:
-        return None
-    return str(area.name)
-
-
 class SpinJamDisplaySelect(CoordinatorEntity[SpinJamCoordinator], RestoreEntity, SelectEntity):
     """Choose which configured display SpinJam should cast to."""
 
@@ -88,15 +70,7 @@ class SpinJamDisplaySelect(CoordinatorEntity[SpinJamCoordinator], RestoreEntity,
         }
 
     def _choices(self) -> list[SourceChoice]:
-        rows = [
-            (
-                entity_id,
-                _friendly_name(self.hass, entity_id),
-                _area_name(self.hass, entity_id),
-            )
-            for entity_id in self.coordinator.displays
-        ]
-        return build_display_choices(rows)
+        return build_display_choices(self.coordinator.display_catalog.choice_rows())
 
     def _rebuild_maps(self) -> None:
         choices = self._choices()
@@ -113,10 +87,16 @@ class SpinJamDisplaySelect(CoordinatorEntity[SpinJamCoordinator], RestoreEntity,
         self._attr_options = [choice.label for choice in choices]
 
     def _entity_for(self, option: str) -> str | None:
-        """Map a friendly name or a stored entity id back to the entity id."""
+        """Map a friendly name, entity id, or native display id to the canonical id."""
         if option in self._by_label:
             return self._by_label[option]
         if option in self._label_by_entity:
+            return option
+        catalog = self.coordinator.display_catalog
+        resolved = catalog.resolve(option)
+        if resolved is not None:
+            return resolved
+        if catalog.is_known(option):
             return option
         return None
 
@@ -135,23 +115,62 @@ class SpinJamDisplaySelect(CoordinatorEntity[SpinJamCoordinator], RestoreEntity,
         self.coordinator.selected_display = self._by_label.get(option) if option else None
 
     @property
-    def extra_state_attributes(self) -> dict[str, str | None]:
-        return {"display_entity_id": self.coordinator.selected_display}
+    def extra_state_attributes(self) -> dict[str, str | bool | None]:
+        selected = self.coordinator.selected_display
+        entity_id = selected if selected and valid_entity_id(selected) else None
+        return {
+            "display_entity_id": entity_id,
+            "display_id": selected,
+            "display_available": self.coordinator.display_catalog.is_available(selected),
+        }
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        self._rebuild_maps()
+        remove = self.coordinator.display_catalog.add_listener(self._on_catalog_update)
+        self.async_on_remove(remove)
         last = await self.async_get_last_state()
         preferred_entity = self.coordinator.selected_display
         preferred_label = None
-        if last is not None:
+        catalog = self.coordinator.display_catalog
+        if last is not None and last.state not in ("unknown", "unavailable"):
             preferred_label = last.state
             stored = None
             if last.attributes:
-                stored = last.attributes.get("display_entity_id") or None
+                stored = (
+                    last.attributes.get("display_entity_id")
+                    or last.attributes.get("display_id")
+                    or None
+                )
             # Older installs stored the entity id as the select state.
-            preferred_entity = stored or self._entity_for(last.state) or preferred_entity
+            preferred_entity = (
+                stored or catalog.resolve(last.state) or preferred_entity
+            )
+        self._prefer(preferred_entity, preferred_label)
+        self._rebuild_maps()
+        if preferred_label:
+            mapped = self._entity_for(preferred_label)
+            if mapped and mapped != preferred_entity:
+                preferred_entity = mapped
+                self._prefer(mapped, preferred_label)
+                self._rebuild_maps()
         self._apply_current(preferred_entity, preferred_label)
+        self.async_write_ha_state()
+
+    def _prefer(self, display_id: str | None, label: str | None) -> None:
+        if not display_id:
+            return
+        catalog = self.coordinator.display_catalog
+        self.coordinator.selected_display = display_id
+        if catalog.is_known(display_id):
+            catalog.acknowledge(display_id)
+        else:
+            catalog.hold(display_id, label)
+
+    @callback
+    def _on_catalog_update(self) -> None:
+        if self.hass is None:
+            return
+        self._sync_options_from_coordinator()
         self.async_write_ha_state()
 
     @callback
@@ -163,19 +182,31 @@ class SpinJamDisplaySelect(CoordinatorEntity[SpinJamCoordinator], RestoreEntity,
         previous_entity = self.coordinator.selected_display
         if self._attr_current_option:
             previous_entity = self._entity_for(self._attr_current_option) or previous_entity
+        if previous_entity:
+            resolved = self.coordinator.display_catalog.resolve(previous_entity)
+            if resolved is not None:
+                previous_entity = resolved
+            self.coordinator.selected_display = previous_entity
         self._rebuild_maps()
         self._apply_current(previous_entity, self._attr_current_option)
 
     async def async_select_option(self, option: str, *, refresh: bool = True) -> None:
-        """Select by friendly name or entity id.
+        """Select by friendly name, entity id, or native display id.
 
         ``refresh`` is False when Cast start will refresh in its own task.
+        Entity ids stay accepted so existing automations keep working.
         """
         self._rebuild_maps()
         entity_id = self._entity_for(option)
         if entity_id is None:
             return
-        self._attr_current_option = self._label_by_entity[entity_id]
+        self.coordinator.selected_display = entity_id
+        self.coordinator.display_catalog.acknowledge(entity_id)
+        self._rebuild_maps()
+        label = self._label_by_entity.get(entity_id)
+        if label is None:
+            return
+        self._attr_current_option = label
         self.coordinator.selected_display = entity_id
         self.async_write_ha_state()
         if refresh:

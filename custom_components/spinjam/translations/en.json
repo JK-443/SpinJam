@@ -84,7 +84,25 @@
       "fields": {
         "display": {
           "name": "Display",
-          "description": "Optional configured media_player to cast to."
+          "description": "Optional media_player entity id. Cast devices, registered SpinJam TVs, and saved extras are accepted."
+        }
+      }
+    },
+    "register_display": {
+      "name": "Register SpinJam display",
+      "description": "Heartbeat from a TV running the SpinJam app. device_id is stable; name is the selector label; media_player is an optional television entity id.",
+      "fields": {
+        "device_id": {
+          "name": "Device id",
+          "description": "Stable id for this TV."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Friendly name shown in the display selector."
+        },
+        "media_player": {
+          "name": "Media player",
+          "description": "Optional media_player entity id for this television."
         }
       }
     },

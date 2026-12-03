@@ -10,6 +10,7 @@ Nothing in the app is tied to a particular TV, address, or entity id. On each co
 
 - First launch shows a settings screen. Enter the Home Assistant base address (`http://host:8123`) and a long-lived access token. **Save and connect** stores both in `localStorage`.
 - Later launches connect to `/api/websocket` with that token and open the now-playing screen.
+- On connect, and every 30 seconds after that, the app sends `spinjam/register_display` with a stable device id and the display name. SpinJam adds that TV to `select.spinjam_display`. Settings can store an optional television entity id; leave it blank and SpinJam matches a Cast or Samsung TV entity by name.
 - The app subscribes to state changes for the SpinJam now-playing media player, the lyrics switch, and the lyric-delay number. Those are chosen by translation key (`now_playing`, `lyrics`, `lyric_offset`), not by a fixed entity id.
 - **Lyrics on:** album art on the left, synced scrolling lyrics on the right, current line highlighted. The lyric delay (positive = later) is applied on the TV, and the playhead keeps moving between websocket updates.
 - **Lyrics off:** one widescreen view, a centred square cover over a blurred copy of that cover, with the title, artist, album, and a progress bar.
@@ -76,7 +77,7 @@ Open **SpinJam** from the TV's app list.
 
 1. In Home Assistant, create a user that is **not** an administrator. The user only needs to read the SpinJam entities (now playing, the lyrics switch, and the lyric delay).
 2. Sign in as that user and create a **long-lived access token** (profile → security → long-lived access tokens).
-3. On the TV, enter the Home Assistant base address, such as `http://host:8123`, and paste the token. **Save and connect.**
+3. On the TV, enter the Home Assistant base address, such as `http://host:8123`, and paste the token. The display name is optional. If this television already has a media player in Home Assistant, you can enter that entity id. **Save and connect.**
 
 Trusted networks are no longer required. Do not put the token in a URL. The TV stores it in `localStorage` and sends it only on the websocket, and on artwork requests to that same Home Assistant address.
 

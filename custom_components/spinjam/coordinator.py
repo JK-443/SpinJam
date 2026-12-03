@@ -26,6 +26,7 @@ from .cast import (
     cast_options,
 )
 from .cast_entities import display_platform
+from .displays import DisplayCatalog
 from .artwork import ArtworkResolver
 from .frame_art import async_fetch_artwork, async_push_cover, async_set_artmode
 from .tizen_display import async_exit_tizen_app, async_launch_tizen_app
@@ -240,6 +241,15 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
         self._frame_art_url: str | None = None
         self._frame_art_active = False
         self._pending_art_url: str | None = None
+        self.display_catalog = DisplayCatalog(
+            hass,
+            configured=lambda: self.displays,
+            selected=lambda: self.selected_display,
+            move_selection=self._set_selected_display,
+        )
+
+    def _set_selected_display(self, display_id: str) -> None:
+        self.selected_display = display_id
 
     def _client(self) -> LrcLibClient:
         if self._lyrics_client is None:
@@ -557,6 +567,7 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
     async def async_setup(self) -> None:
         await self._async_preload_artwork_disk()
         self._async_watch_sources()
+        self.display_catalog.async_start()
         if self.displays and self.selected_display is None:
             self.selected_display = self.displays[0]
         await self.async_refresh()
@@ -584,6 +595,7 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
         self._unsub_state = async_track_state_change_event(self.hass, entities, _on_state)
 
     async def async_shutdown(self) -> None:
+        self.display_catalog.async_stop()
         self._cancel_lyrics_task()
         self._async_cancel_cast_start_task()
         self._async_cancel_prefetch()
@@ -1159,15 +1171,20 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
         Builtin cast wake/launch/verify runs in a background task so the Cast
         switch returns immediately (optimistically on). Failure reverts the switch.
         """
-        configured = self.displays
-        if not configured:
+        known = self.display_catalog.known_ids()
+        if not known:
             raise ServiceValidationError(
-                "No displays configured for SpinJam. Add media_player entities under Displays."
+                "No SpinJam displays found. Cast devices are added automatically, "
+                "the SpinJam TV app registers itself, and options can add extra media players."
             )
-        target = display or self.selected_display or configured[0]
-        if target not in configured:
+        target = display or self.selected_display or known[0]
+        if target not in known:
+            resolved = self.display_catalog.resolve(target)
+            if resolved is not None and resolved in known:
+                target = resolved
+        if target not in known:
             raise ServiceValidationError(
-                f"{target} is not a configured SpinJam display. Choose one of: {', '.join(configured)}"
+                f"{target} is not a SpinJam display. Choose one of: {', '.join(known)}"
             )
         if self.display_select is not None:
             await self.display_select.async_select_option(target, refresh=False)
@@ -1180,7 +1197,9 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
 
         opts = cast_options(self._options())
         mode = "skip"
-        if self.builtin_casting:
+        if self.builtin_casting and self.display_catalog.is_app_only(target):
+            mode = "skip"
+        elif self.builtin_casting:
             kind = display_platform(self.hass, target)
             if kind == "unsupported":
                 _LOGGER.warning(

@@ -161,6 +161,29 @@ test("playback clock advances between updates and does not step backward", () =>
   assert.ok(Math.abs(clock.position(2000) - 40) < 0.2);
 });
 
+test("registration command uses a stable id and an optional entity", () => {
+  const command = L.registrationCommand({
+    deviceId: " example.tv/1 ",
+    name: "  Example Panel  ",
+    mediaPlayer: " media_player.example_tv ",
+  });
+  assert.equal(command.type, "spinjam/register_display");
+  assert.equal(command.device_id, "exampletv1");
+  assert.equal(command.name, "Example Panel");
+  assert.equal(command.media_player, "media_player.example_tv");
+  assert.equal(L.registrationCommand({ deviceId: "example-tv-1", name: " " }).name, "SpinJam");
+  assert.equal(L.HEARTBEAT_MS, 30000);
+  const fallback = L.registrationServiceCall(command);
+  assert.equal(fallback.type, "call_service");
+  assert.equal(fallback.domain, "spinjam");
+  assert.equal(fallback.service, "register_display");
+  assert.equal(fallback.service_data.device_id, "exampletv1");
+  assert.equal(fallback.service_data.name, "Example Panel");
+  assert.equal(fallback.service_data.media_player, "media_player.example_tv");
+  const plain = L.registrationCommand({ deviceId: "a", name: "Example" });
+  assert.equal(Object.prototype.hasOwnProperty.call(plain, "media_player"), false);
+});
+
 test("retry delays back off and then stay capped", () => {
   assert.deepEqual(
     [0, 1, 2, 3, 4, 5].map((attempt) => L.retryDelayMs(attempt)),

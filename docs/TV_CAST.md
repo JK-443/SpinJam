@@ -84,7 +84,7 @@ casting so the new JS loads.
 
 Settings → Devices & services → SpinJam → Configure:
 
-- **Displays:** Google Cast or Samsung TV targets, for example `media_player.example_tv` or `media_player.living_room_frame`. The picker lists media players; Cast and Samsung TV entities are accepted.
+- **Displays:** optional extras, for example `media_player.example_tv`. Cast entities are added automatically. A Samsung TV running the SpinJam app registers itself. The picker still accepts Cast and Samsung TV media players.
 - **Built-in display launch:** on (default). When off, start/stop and `switch.spinjam_cast` only fire `spinjam_start` / `spinjam_stop` (no Cast and no Tizen launch) so you can drive the TV from your own automations. Events always fire either way.
 - **Tizen application id:** blank unless you installed the SpinJam app on a Samsung TV. Use the id from your certificate, such as `AbCdEfGhIj.Display`. It is not built into the integration, because the prefix comes from the certificate you created.
 - **Frame Art Mode when lyrics are off:** off (default). See below.
@@ -103,7 +103,7 @@ Device page order: **Cast**, **Display**, **Source**, **Lyrics**, **Now Playing*
 | Entity | Behaviour |
 | --- | --- |
 | `switch.spinjam_cast` | On → wake the selected display, cast Lovelace or launch the Tizen app, enable tracking (`spinjam.start`). Off → quit Cast, or send Home on a Samsung TV, then disable tracking and clear now-playing (`spinjam.stop`). Tracking follows this switch. Off after every restart. |
-| `select.spinjam_display` | Which configured display to use. Options are friendly names of the Cast and Samsung TV entities you picked. A restored entity id still selects the same display. |
+| `select.spinjam_display` | Which display to use. Options are friendly names of Cast entities, registered SpinJam TVs, and extras saved in options. A restored entity id still selects the same display. |
 | `select.spinjam_source` | `Automatic` (default) or one configured player by friendly name, plus the vinyl player when configured. A fixed choice is the only now-playing source. Restored across restarts. Options refresh when sources change. |
 | `switch.spinjam_lyrics` | Off stops lyric fetches and switches the TV card live to one full-width stage. On restores the two-panel lyrics layout. Restored; default on. No Cast restart. |
 | `number.spinjam_lyric_offset` | **Lyric delay** in ms (**higher = lyrics appear later**). Configuration entity. Live — no reload. Restored. Range −5000…5000, step 100. |

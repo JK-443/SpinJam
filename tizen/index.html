@@ -17,11 +17,17 @@
         Enter the base address, such as <span class="example">http://host:8123</span>,
         and a long-lived access token for a user that is not an administrator.
         The token stays on this TV. Trusted networks are not required.
+        This TV registers itself with SpinJam when it connects.
+        If Home Assistant already has this television, enter its entity id.
       </p>
       <label for="ha-base-url">Address</label>
       <input id="ha-base-url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" tabindex="0" placeholder="http://host:8123">
       <label for="ha-token">Access token</label>
       <input id="ha-token" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" tabindex="0" placeholder="Long-lived access token">
+      <label for="ha-display-name">Display name</label>
+      <input id="ha-display-name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" tabindex="0" placeholder="SpinJam">
+      <label for="ha-display-entity">Television entity id (optional)</label>
+      <input id="ha-display-entity" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" tabindex="0" placeholder="Leave blank to match by name">
       <p id="settings-error" class="error" role="alert"></p>
       <div class="actions">
         <button id="save" type="submit" tabindex="0">Save and connect</button>

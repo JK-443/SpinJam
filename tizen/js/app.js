@@ -3,6 +3,9 @@
 
   var URL_KEY = "spinjam.baseUrl";
   var TOKEN_KEY = "spinjam.accessToken";
+  var NAME_KEY = "spinjam.deviceName";
+  var PLAYER_KEY = "spinjam.displayEntity";
+  var DEVICE_KEY = "spinjam.deviceId";
   var BACK_KEYS = { 10009: true, 461: true };
   var HOLD_MS = 700;
   var L = window.SpinJamLogic;
@@ -12,6 +15,8 @@
   var formEl = document.getElementById("settings-form");
   var urlInput = document.getElementById("ha-base-url");
   var tokenInput = document.getElementById("ha-token");
+  var nameInput = document.getElementById("ha-display-name");
+  var playerInput = document.getElementById("ha-display-entity");
   var errorEl = document.getElementById("settings-error");
   var openEl = document.getElementById("open");
   var bannerEl = document.getElementById("banner");
@@ -60,6 +65,8 @@
   var retryTimer = null;
   var watchdog = null;
   var registryTimer = null;
+  var heartbeatTimer = null;
+  var lastRegistration = null;
   var states = {};
   var resolved = { nowPlaying: null, lyrics: null, lyricDelay: null };
   var subscribedKey = "";
@@ -165,6 +172,62 @@
     }
   }
 
+  function clearHeartbeat() {
+    if (heartbeatTimer) {
+      window.clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  }
+
+  function trimText(value) {
+    return String(value || "").replace(/^\s+|\s+$/g, "");
+  }
+
+  function readProduct(method) {
+    try {
+      if (window.webapis && webapis.productinfo && webapis.productinfo[method]) {
+        return String(webapis.productinfo[method]() || "");
+      }
+    } catch (err) {}
+    return "";
+  }
+
+  function ensureDeviceId() {
+    var stored = L.sanitizeDeviceId(readStored(DEVICE_KEY));
+    if (stored) return stored;
+    var duid = L.sanitizeDeviceId(readProduct("getDuid"));
+    if (!duid) {
+      duid = L.sanitizeDeviceId(
+        "tv" + Date.now().toString(16) + Math.random().toString(16).slice(2)
+      );
+    }
+    if (duid) writeStored(DEVICE_KEY, duid);
+    return duid;
+  }
+
+  function currentDeviceName() {
+    var custom = trimText(readStored(NAME_KEY));
+    if (custom) return custom;
+    var model = trimText(readProduct("getModel"));
+    return model || "SpinJam";
+  }
+
+  function sendRegistration() {
+    if (!authed || !socket || socket.readyState !== 1) return;
+    lastRegistration = L.registrationCommand({
+      deviceId: ensureDeviceId(),
+      name: currentDeviceName(),
+      mediaPlayer: readStored(PLAYER_KEY)
+    });
+    sendCmd(lastRegistration);
+  }
+
+  function startHeartbeat() {
+    clearHeartbeat();
+    sendRegistration();
+    heartbeatTimer = window.setInterval(sendRegistration, L.HEARTBEAT_MS);
+  }
+
   function armWatchdog() {
     clearWatchdog();
     watchdog = window.setTimeout(function () {
@@ -252,6 +315,7 @@
     clearRetry();
     clearWatchdog();
     clearRegistryTimer();
+    clearHeartbeat();
     pending = {};
     subs = {};
     subscribedKey = "";
@@ -282,6 +346,7 @@
     socket.onclose = function () {
       socket = null;
       authed = false;
+      clearHeartbeat();
       if (closing) {
         closing = false;
         return;
@@ -310,6 +375,7 @@
       authRejected = true;
       clearRetry();
       clearWatchdog();
+      clearHeartbeat();
       showSettings("Home Assistant rejected the access token.");
       return;
     }
@@ -321,11 +387,16 @@
       clearWatchdog();
       hideBanner();
       requestRegistry();
+      startHeartbeat();
       return;
     }
     if (msg.type === "result") {
       var kind = pending[msg.id];
       delete pending[msg.id];
+      if (kind === "spinjam/register_display" && !msg.success && lastRegistration) {
+        sendCmd(L.registrationServiceCall(lastRegistration));
+        return;
+      }
       if (!msg.success) {
         if (kind === "config/entity_registry/list_for_display") {
           sendCmd({ type: "config/entity_registry/list" });
@@ -652,6 +723,8 @@
     settingsEl.hidden = false;
     urlInput.value = baseUrl;
     tokenInput.value = token;
+    if (nameInput) nameInput.value = readStored(NAME_KEY);
+    if (playerInput) playerInput.value = readStored(PLAYER_KEY);
     openEl.hidden = !(baseUrl && token);
     errorEl.textContent = message || "";
     window.setTimeout(function () { urlInput.focus(); }, 0);
@@ -685,7 +758,14 @@
       tokenInput.focus();
       return;
     }
-    if (!writeStored(URL_KEY, nextUrl) || !writeStored(TOKEN_KEY, nextToken)) {
+    var nextName = nameInput ? trimText(nameInput.value) : "";
+    var nextPlayer = playerInput ? trimText(playerInput.value) : "";
+    if (
+      !writeStored(URL_KEY, nextUrl) ||
+      !writeStored(TOKEN_KEY, nextToken) ||
+      !writeStored(NAME_KEY, nextName) ||
+      !writeStored(PLAYER_KEY, nextPlayer)
+    ) {
       errorEl.textContent = "This TV could not store the address.";
       return;
     }

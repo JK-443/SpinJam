@@ -92,9 +92,19 @@ SERVICE_CLEAR_LOCK = "clear_lock"
 SERVICE_START = "start"
 SERVICE_STOP = "stop"
 SERVICE_CREATE_DASHBOARD = "create_dashboard"
+SERVICE_REGISTER_DISPLAY = "register_display"
 
 EVENT_SPINJAM_START = "spinjam_start"
 EVENT_SPINJAM_STOP = "spinjam_stop"
+EVENT_SPINJAM_DISPLAY_REGISTERED = "spinjam_display_registered"
+
+# Native app heartbeat is 30s. One missed beat still counts as online.
+DISPLAY_HEARTBEAT_STALE_SEC = 75.0
+# Keep the current selection this long after a display goes offline.
+DISPLAY_OFFLINE_GRACE_SEC = 90.0
+# Drop a native registration after a day without a heartbeat.
+DISPLAY_REGISTRATION_TTL_SEC = 24 * 60 * 60
+NATIVE_DISPLAY_PREFIX = "spinjam_display:"
 
 SOURCE_KIND_STREAM = "stream"
 SOURCE_KIND_VINYL = "vinyl"

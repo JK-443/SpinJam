@@ -44,7 +44,10 @@ start:
   fields:
     display:
       name: Display
-      description: Optional media_player entity id; must be one of the configured displays.
+      description: >
+        Optional media_player entity id. Cast devices, registered SpinJam TVs,
+        and displays saved in options are accepted. An entity id from an
+        older automation still works.
       required: false
       selector:
         entity:
@@ -57,6 +60,35 @@ stop:
     spinjam_stop. Cast entities use media_player.turn_off (quits the Cast
     app). Samsung TVs get the Home key so the panel stays on, unless power
     off on stop is enabled. Same as turning off switch.spinjam_cast.
+
+register_display:
+  name: Register SpinJam display
+  description: >
+    Heartbeat from a TV running the SpinJam app. Call it on connect and about
+    every 30 seconds. device_id is a stable id for that TV. name is the label
+    shown on select.spinjam_display. media_player is optional; when set it
+    must be the television's media_player entity id. Without it, SpinJam
+    matches a Cast or Samsung TV entity by name.
+  fields:
+    device_id:
+      name: Device id
+      description: Stable id for this TV (letters, digits, hyphen, underscore).
+      required: true
+      selector:
+        text:
+    name:
+      name: Name
+      description: Friendly name shown in the display selector.
+      required: true
+      selector:
+        text:
+    media_player:
+      name: Media player
+      description: Optional media_player entity id for this television.
+      required: false
+      selector:
+        entity:
+          domain: media_player
 
 create_dashboard:
   name: Create or refresh SpinJam dashboard

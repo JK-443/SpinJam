@@ -27,6 +27,7 @@
     spinjam_lyric_offset: "lyricDelay"
   };
   var RETRY_MS = [2000, 5000, 10000, 20000, 30000];
+  var HEARTBEAT_MS = 30000;
   var LAT_WINDOW = 30;
   var LAT_CLAMP_S = 2;
   var IGNORE_ERR_S = 0.15;
@@ -40,6 +41,38 @@
 
   function finite(value) {
     return typeof value === "number" && isFinite(value);
+  }
+
+  function sanitizeDeviceId(raw) {
+    return String(raw || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 80);
+  }
+
+  function registrationCommand(info) {
+    var source = info || {};
+    var deviceId = sanitizeDeviceId(source.deviceId);
+    var name = String(source.name || "").replace(/^\s+|\s+$/g, "");
+    var mediaPlayer = String(source.mediaPlayer || "").replace(/^\s+|\s+$/g, "");
+    var command = {
+      type: "spinjam/register_display",
+      device_id: deviceId,
+      name: name || "SpinJam"
+    };
+    if (mediaPlayer) command.media_player = mediaPlayer;
+    return command;
+  }
+
+  function registrationServiceCall(command) {
+    var data = {
+      device_id: command.device_id,
+      name: command.name
+    };
+    if (command.media_player) data.media_player = command.media_player;
+    return {
+      type: "call_service",
+      domain: "spinjam",
+      service: "register_display",
+      service_data: data
+    };
   }
 
   function retryDelayMs(attempt) {
@@ -510,6 +543,10 @@ PlaybackClock.prototype.debug = function () {
   root.SpinJamLogic = {
     PLATFORM: PLATFORM,
     RETRY_MS: RETRY_MS,
+    HEARTBEAT_MS: HEARTBEAT_MS,
+    sanitizeDeviceId: sanitizeDeviceId,
+    registrationCommand: registrationCommand,
+    registrationServiceCall: registrationServiceCall,
     retryDelayMs: retryDelayMs,
     normalizeBaseUrl: normalizeBaseUrl,
     websocketUrl: websocketUrl,
