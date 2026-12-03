@@ -14,7 +14,11 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import CoreState, Event, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+    async_track_time_interval,
+)
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .cast import (
@@ -26,6 +30,15 @@ from .cast import (
     cast_options,
 )
 from .cast_entities import display_platform
+from .display_catalog import (
+    DisplayHeartbeat,
+    DisplayHeartbeatBook,
+    assemble_display_options,
+    collect_candidates,
+    is_native_display_target,
+    known_target_ids,
+    match_option,
+)
 from .artwork import ArtworkResolver
 from .frame_art import async_fetch_artwork, async_push_cover, async_set_artmode
 from .tizen_display import async_exit_tizen_app, async_launch_tizen_app
@@ -211,6 +224,8 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
         self.display_select: SpinJamDisplaySelect | None = None
         self.source_select: SpinJamSourceSelect | None = None
         self.selected_display: str | None = None
+        self._display_heartbeats = DisplayHeartbeatBook()
+        self._heartbeat_timer: Any = None
         # None → Automatic ranking. An entity id follows only that player.
         self.selected_source_entity_id: str | None = None
         self.cast_switch: SpinJamCastSwitch | None = None
@@ -482,6 +497,93 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
             return [str(legacy)]
         return []
 
+    def display_heartbeats(self) -> list[DisplayHeartbeat]:
+        """Tizen registrations that are still fresh, or the current one in grace."""
+        now = time.monotonic()
+        self._display_heartbeats.prune(now, self.selected_display)
+        return self._display_heartbeats.items()
+
+    def note_display_heartbeat(
+        self,
+        device_id: str,
+        name: str | None = None,
+        media_player: str | None = None,
+        *,
+        now: float | None = None,
+    ) -> None:
+        """Record a native-app registration and refresh the display select."""
+        stamp = time.monotonic() if now is None else now
+        self._display_heartbeats.note(device_id, name, media_player, stamp)
+        self._schedule_display_heartbeat_expiry()
+        self._notify_display_options()
+
+    def known_display_targets(self) -> list[str]:
+        """Entity ids and native targets ``spinjam.start`` will accept."""
+        if self.display_select is not None and self.display_select.hass is not None:
+            return self.display_select.known_targets()
+        now = time.monotonic()
+        return known_target_ids(
+            self.hass,
+            self.displays,
+            self.display_heartbeats(),
+            now=now,
+            current_target=self.selected_display,
+        )
+
+    def resolve_display_target(self, value: str | None) -> str | None:
+        """Friendly name, old option string, or entity id."""
+        text = str(value or "").strip()
+        if not text:
+            return None
+        if self.display_select is not None and self.display_select.hass is not None:
+            found = self.display_select.resolve_target(text)
+            if found:
+                return found
+        known = self.known_display_targets()
+        if text in known:
+            return text
+        now = time.monotonic()
+        options, _offline = assemble_display_options(
+            collect_candidates(
+                self.hass,
+                self.displays,
+                self.display_heartbeats(),
+                now=now,
+                current_target=self.selected_display,
+            ),
+            current_target=self.selected_display,
+            now=now,
+            offline_since={},
+            include_unavailable=True,
+        )
+        return match_option(options, text)
+
+    def _notify_display_options(self) -> None:
+        select = self.display_select
+        if select is not None and select.hass is not None:
+            select.refresh_options()
+
+    def _cancel_heartbeat_timer(self) -> None:
+        if self._heartbeat_timer is not None:
+            self._heartbeat_timer()
+            self._heartbeat_timer = None
+
+    def _schedule_display_heartbeat_expiry(self) -> None:
+        self._cancel_heartbeat_timer()
+        delay = self._display_heartbeats.next_delay(time.monotonic(), self.selected_display)
+        if delay is None:
+            return
+        self._heartbeat_timer = async_call_later(
+            self.hass, delay, self._on_display_heartbeat_expiry
+        )
+
+    @callback
+    def _on_display_heartbeat_expiry(self, _now: datetime) -> None:
+        self._heartbeat_timer = None
+        self._display_heartbeats.prune(time.monotonic(), self.selected_display)
+        self._notify_display_options()
+        self._schedule_display_heartbeat_expiry()
+
     @property
     def lyrics_config_enabled(self) -> bool:
         """Config-flow option: allow LRCLIB fetching at all."""
@@ -593,6 +695,7 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
         if self._unsub_state:
             self._unsub_state()
             self._unsub_state = None
+        self._cancel_heartbeat_timer()
         if self._artwork is not None:
             await self._artwork.async_flush()
         elif self._artwork_disk is not None:
@@ -1159,16 +1262,22 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
         Builtin cast wake/launch/verify runs in a background task so the Cast
         switch returns immediately (optimistically on). Failure reverts the switch.
         """
-        configured = self.displays
-        if not configured:
+        known = self.known_display_targets()
+        if not known:
             raise ServiceValidationError(
-                "No displays configured for SpinJam. Add media_player entities under Displays."
+                "No displays available for SpinJam. Add a Cast media player, "
+                "open the SpinJam app on a TV, or set Displays in options."
             )
-        target = display or self.selected_display or configured[0]
-        if target not in configured:
-            raise ServiceValidationError(
-                f"{target} is not a configured SpinJam display. Choose one of: {', '.join(configured)}"
-            )
+        if display:
+            target = self.resolve_display_target(display)
+            if target is None or target not in known:
+                raise ServiceValidationError(
+                    "That display is not available to SpinJam. Pass the friendly "
+                    "name shown on the Display select, or the media_player entity id."
+                )
+        else:
+            current = self.selected_display
+            target = current if current in known else known[0]
         if self.display_select is not None:
             await self.display_select.async_select_option(target, refresh=False)
         else:
@@ -1180,7 +1289,10 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
 
         opts = cast_options(self._options())
         mode = "skip"
-        if self.builtin_casting:
+        if is_native_display_target(target):
+            # The Tizen app is already connected. There is no media_player to launch.
+            mode = "skip"
+        elif self.builtin_casting:
             kind = display_platform(self.hass, target)
             if kind == "unsupported":
                 _LOGGER.warning(
@@ -1340,7 +1452,12 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
         was_active = self._cast_active
         self._ending_cast = True
         try:
-            if display and was_active and self.builtin_casting:
+            if (
+                display
+                and was_active
+                and self.builtin_casting
+                and not is_native_display_target(display)
+            ):
                 kind = display_platform(self.hass, display)
                 if kind == "samsungtv":
                     await async_exit_tizen_app(
@@ -1389,6 +1506,8 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
     def _async_watch_cast_display(self) -> None:
         self._async_unwatch_cast_display()
         if not self._cast_display or not self.builtin_casting:
+            return
+        if is_native_display_target(self._cast_display):
             return
 
         @callback

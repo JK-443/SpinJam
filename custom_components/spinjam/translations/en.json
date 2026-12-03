@@ -31,7 +31,7 @@
     "step": {
       "init": {
         "title": "SpinJam options",
-        "description": "Update sources, displays, lyric timing, and display options. Defaults: dashboard_path=spinjam-tv, view_path=now. Displays may be Google Cast or Samsung TV media players. Call spinjam.create_dashboard to create or refresh the Cast dashboard; startup does not write it (see docs/TV_CAST.md). Fallback lyrics providers run in list order after LRCLIB. QQ Music is an unofficial endpoint, for personal use.",
+        "description": "Update sources, displays, lyric timing, and display options. Defaults: dashboard_path=spinjam-tv, view_path=now. The Display select lists Cast media players and TVs running the SpinJam app on its own. Displays saved here are extras. Call spinjam.create_dashboard to create or refresh the Cast dashboard; startup does not write it (see docs/TV_CAST.md). Fallback lyrics providers run in list order after LRCLIB. QQ Music is an unofficial endpoint, for personal use.",
         "data": {
           "name": "Name",
           "source_players": "Source media players",
@@ -84,13 +84,39 @@
       "fields": {
         "display": {
           "name": "Display",
-          "description": "Optional configured media_player to cast to."
+          "description": "Optional friendly name or media_player entity id. Cast players, the SpinJam app, and displays saved in options are accepted."
         }
       }
     },
     "stop": {
       "name": "Stop SpinJam display",
       "description": "Stop source tracking, end the SpinJam display session, and fire spinjam_stop. Same as turning off switch.spinjam_cast."
+    },
+    "register_display": {
+      "name": "Register display",
+      "description": "Heartbeat from a SpinJam screen, such as the Tizen app. Lists that screen on the Display select until the heartbeat expires.",
+      "fields": {
+        "device_id": {
+          "name": "Device id",
+          "description": "Stable id for this screen."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Friendly name shown on the Display select."
+        },
+        "friendly_name": {
+          "name": "Friendly name",
+          "description": "Alias of name."
+        },
+        "media_player": {
+          "name": "Linked media player",
+          "description": "Optional media_player entity id, when the app knows which player this screen is."
+        },
+        "entity_id": {
+          "name": "Entity id",
+          "description": "Alias of the linked media player."
+        }
+      }
     },
     "create_dashboard": {
       "name": "Create SpinJam dashboard",
@@ -118,7 +144,8 @@
     },
     "select": {
       "display": {
-        "name": "Display"
+        "name": "Display",
+        "description": "Cast media players, TVs running the SpinJam app, and displays saved in options."
       },
       "source": {
         "name": "Source"

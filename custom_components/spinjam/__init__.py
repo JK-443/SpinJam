@@ -13,10 +13,12 @@ from .const import (
     DEFAULT_DASHBOARD_PATH,
     DEFAULT_VIEW_PATH,
     DOMAIN,
+    EVENT_SPINJAM_DISPLAY_HEARTBEAT,
     LEGACY_DASHBOARD_PATH,
     SERVICE_CLEAR_LOCK,
     SERVICE_CREATE_DASHBOARD,
     SERVICE_IDENTIFY,
+    SERVICE_REGISTER_DISPLAY,
     SERVICE_SELECT_ALBUM,
     SERVICE_SET_SYNC_OFFSET,
     SERVICE_START,
@@ -65,6 +67,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    entry.async_on_unload(
+        hass.bus.async_listen(
+            EVENT_SPINJAM_DISPLAY_HEARTBEAT,
+            _async_display_heartbeat_listener(hass, entry.entry_id),
+        )
+    )
     _async_register_services(hass)
     return True
 
@@ -157,6 +165,27 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
     await hass.config_entries.async_reload(entry.entry_id)
 
 
+def _async_display_heartbeat_listener(hass: HomeAssistant, entry_id: str):
+    """Accept ``spinjam_display_heartbeat`` as well as the register service."""
+    from homeassistant.core import Event, callback
+
+    from .display_catalog import parse_display_announcement
+
+    @callback
+    def _on_event(event: Event) -> None:
+        domain_data = hass.data.get(DOMAIN) or {}
+        coordinator = domain_data.get(entry_id)
+        if coordinator is None:
+            return
+        parsed = parse_display_announcement(event.data)
+        if parsed is None:
+            return
+        device_id, name, media_player = parsed
+        coordinator.note_display_heartbeat(device_id, name, media_player)
+
+    return _on_event
+
+
 def _async_register_services(hass: HomeAssistant) -> None:
     import voluptuous as vol
     from homeassistant.core import ServiceCall
@@ -199,7 +228,25 @@ def _async_register_services(hass: HomeAssistant) -> None:
     async def handle_start(call: ServiceCall) -> None:
         coordinator = await _coord()
         if coordinator:
-            await coordinator.async_start(call.data.get("display"))
+            raw = call.data.get("display")
+            display = str(raw).strip() if raw else None
+            await coordinator.async_start(display or None)
+
+    async def handle_register_display(call: ServiceCall) -> None:
+        from homeassistant.exceptions import ServiceValidationError
+
+        from .display_catalog import parse_display_announcement
+
+        parsed = parse_display_announcement(call.data)
+        if parsed is None:
+            raise ServiceValidationError(
+                "device_id is required to register a SpinJam display."
+            )
+        coordinator = await _coord()
+        if coordinator is None:
+            return
+        device_id, name, media_player = parsed
+        coordinator.note_display_heartbeat(device_id, name, media_player)
 
     async def handle_stop(call: ServiceCall) -> None:
         _ = call
@@ -267,7 +314,21 @@ def _async_register_services(hass: HomeAssistant) -> None:
         DOMAIN,
         SERVICE_START,
         handle_start,
-        schema=vol.Schema({vol.Optional("display"): cv.entity_id}),
+        schema=vol.Schema({vol.Optional("display"): cv.string}),
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_REGISTER_DISPLAY,
+        handle_register_display,
+        schema=vol.Schema(
+            {
+                vol.Required("device_id"): cv.string,
+                vol.Optional("name"): cv.string,
+                vol.Optional("friendly_name"): cv.string,
+                vol.Optional("media_player"): cv.string,
+                vol.Optional("entity_id"): cv.string,
+            }
+        ),
     )
     hass.services.async_register(DOMAIN, SERVICE_STOP, handle_stop)
     hass.services.async_register(

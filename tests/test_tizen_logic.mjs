@@ -167,3 +167,51 @@ test("retry delays back off and then stay capped", () => {
     [2000, 5000, 10000, 20000, 30000, 30000]
   );
 });
+
+test("display heartbeat uses a stable id and a friendly name", () => {
+  assert.equal(L.HEARTBEAT_MS, 60000);
+  assert.equal(L.stableDeviceId("stored-id", ""), "stored-id");
+  assert.equal(L.stableDeviceId("stored-id", "duid-1"), "duid-1");
+  assert.equal(L.stableDeviceId("  ", "  "), "");
+  assert.equal(L.newDeviceId("abc_12"), "spinjam-abc12");
+  assert.equal(L.displayFriendlyName("Example Model"), "Example Model");
+  assert.equal(L.displayFriendlyName("  "), "SpinJam TV");
+  const message = L.registerDisplayMessage("duid-1", "Example Model", "");
+  assert.equal(message.type, "call_service");
+  assert.equal(message.domain, "spinjam");
+  assert.equal(message.service, "register_display");
+  assert.equal(message.service_data.device_id, "duid-1");
+  assert.equal(message.service_data.name, "Example Model");
+  assert.equal(Object.prototype.hasOwnProperty.call(message.service_data, "media_player"), false);
+  const linked = L.registerDisplayMessage("duid-1", "", "media_player.example_tv");
+  assert.equal(linked.service_data.name, "SpinJam TV");
+  assert.equal(linked.service_data.media_player, "media_player.example_tv");
+});
+
+test("linked samsung player only when exactly one is known", () => {
+  assert.equal(L.linkedSamsungPlayer(null), "");
+  assert.equal(
+    L.linkedSamsungPlayer({
+      entities: [
+        { ei: "media_player.example_tv", pl: "samsungtv" },
+        { ei: "media_player.example_tv_2", pl: "samsungtv" },
+      ],
+    }),
+    ""
+  );
+  assert.equal(
+    L.linkedSamsungPlayer({
+      entities: [
+        { ei: "media_player.example_speaker", pl: "cast" },
+        { ei: "media_player.example_tv", pl: "samsungtv" },
+      ],
+    }),
+    "media_player.example_tv"
+  );
+  assert.equal(
+    L.linkedSamsungPlayer([
+      { entity_id: "media_player.example_tv", platform: "samsungtv" },
+    ]),
+    "media_player.example_tv"
+  );
+});

@@ -17,6 +17,7 @@ Nothing in the app is tied to a particular TV, address, or entity id. On each co
 - **Back** on that waiting screen returns to settings. A **long press of Back** opens settings while music is playing. **Exit** closes the app.
 - The screensaver is turned off with `webapis.appcommon.setScreenSaver`, and `tizen.power` asks the screen and CPU to stay awake. Both are applied again every 30 seconds.
 - If the websocket closes, the network drops, or Home Assistant does not answer, the app shows a reconnecting message and tries again with a short backoff. It tries again when the network returns. A rejected token opens settings instead of retrying.
+- On connect, and about every 60 seconds after that, the app calls `spinjam.register_display` with a stable device id (the TV DUID when the product API provides one, otherwise an id stored on the TV) and a friendly name (the TV model, or "SpinJam TV"). When the entity registry contains exactly one Samsung TV media player, that entity id is included. The token's user must be allowed to call that service. It does not need to be an administrator.
 
 Album art uses `artwork_hd` when SpinJam has one, otherwise `entity_picture`. Relative picture paths (including `/api/media_player_proxy/...`) are loaded from the Home Assistant address you entered. The access token is sent only to that address.
 
@@ -101,7 +102,7 @@ Now-playing attributes: `media_title`, `media_artist`, `media_album_name`, `medi
 After the app is installed:
 
 1. The Samsung TV integration must already provide a media player for this TV.
-2. SpinJam → Configure → **Displays**: choose that media player. The same list is the SpinJam display selector.
+2. The app registers itself, so it shows up on `select.spinjam_display` without a manual entry. If this Home Assistant has more than one Samsung TV, set **Displays** to this TV's media player so launch has an entity to call.
 3. **Tizen application id**: the id from your certificate, such as `AbCdEfGhIj.Display`. Leave it blank if this entry only uses Cast.
 4. Leave **Built-in display launch** on.
 5. Turn on the SpinJam Cast switch, or call `spinjam.start`.
