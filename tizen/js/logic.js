@@ -507,6 +507,69 @@ PlaybackClock.prototype.debug = function () {
     return [a.media_title || "", a.media_artist || "", a.media_album_name || ""].join("|");
   }
 
+  var HEARTBEAT_MS = 60000;
+  var MEDIA_PLAYER_DOMAIN = "media" + "_player";
+
+  function entityDomain(entityId) {
+    var text = String(entityId || "");
+    var dot = text.indexOf(".");
+    if (dot <= 0) return "";
+    return text.slice(0, dot);
+  }
+
+  function stableDeviceId(stored, duid) {
+    var hardware = String(duid || "").replace(/^\s+|\s+$/g, "");
+    if (hardware) return hardware;
+    var existing = String(stored || "").replace(/^\s+|\s+$/g, "");
+    return existing;
+  }
+
+  function newDeviceId(token) {
+    var body = String(token || "").replace(/[^a-z0-9]/gi, "");
+    if (!body) body = "display";
+    return "spinjam-" + body;
+  }
+
+  function displayFriendlyName(model) {
+    var text = String(model || "").replace(/^\s+|\s+$/g, "");
+    return text || "SpinJam TV";
+  }
+
+  function registerDisplayMessage(deviceId, name, mediaPlayer) {
+    var data = {
+      device_id: String(deviceId || ""),
+      name: displayFriendlyName(name)
+    };
+    if (mediaPlayer) data.media_player = String(mediaPlayer);
+    return {
+      type: "call_service",
+      domain: "spinjam",
+      service: "register_display",
+      service_data: data
+    };
+  }
+
+  function registryRows(registryResult) {
+    if (!registryResult) return [];
+    if (Array.isArray(registryResult)) return registryResult;
+    if (Array.isArray(registryResult.entities)) return registryResult.entities;
+    return [];
+  }
+
+  function linkedSamsungPlayer(registryResult) {
+    var found = [];
+    var rows = registryRows(registryResult);
+    var i;
+    for (i = 0; i < rows.length; i += 1) {
+      var row = rows[i] || {};
+      var platform = row.pl || row.platform || "";
+      var entityId = row.ei || row.entity_id || "";
+      if (platform !== "samsungtv" || entityDomain(entityId) !== MEDIA_PLAYER_DOMAIN) continue;
+      if (found.indexOf(entityId) < 0) found.push(entityId);
+    }
+    return found.length === 1 ? found[0] : "";
+  }
+
   root.SpinJamLogic = {
     PLATFORM: PLATFORM,
     RETRY_MS: RETRY_MS,
@@ -529,6 +592,12 @@ PlaybackClock.prototype.debug = function () {
     formatTime: formatTime,
     emptyLyricsText: emptyLyricsText,
     lyricsSourceLabel: lyricsSourceLabel,
-    trackKey: trackKey
+    trackKey: trackKey,
+    HEARTBEAT_MS: HEARTBEAT_MS,
+    stableDeviceId: stableDeviceId,
+    newDeviceId: newDeviceId,
+    displayFriendlyName: displayFriendlyName,
+    registerDisplayMessage: registerDisplayMessage,
+    linkedSamsungPlayer: linkedSamsungPlayer
   };
 })(typeof window !== "undefined" ? window : this);

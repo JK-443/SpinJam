@@ -60,6 +60,9 @@
   var retryTimer = null;
   var watchdog = null;
   var registryTimer = null;
+  var heartbeatTimer = null;
+  var lastRegistry = null;
+  var DEVICE_ID_KEY = "spinjam.deviceId";
   var states = {};
   var resolved = { nowPlaying: null, lyrics: null, lyricDelay: null };
   var subscribedKey = "";
@@ -165,6 +168,44 @@
     }
   }
 
+  function stopDisplayHeartbeat() {
+    if (heartbeatTimer) {
+      window.clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  }
+
+  function readProduct(method) {
+    try {
+      if (window.webapis && webapis.productinfo && webapis.productinfo[method]) {
+        return webapis.productinfo[method]();
+      }
+    } catch (err) {}
+    return "";
+  }
+
+  function ensureDeviceId() {
+    var stable = L.stableDeviceId(readStored(DEVICE_ID_KEY), readProduct("getDuid"));
+    if (!stable) stable = L.newDeviceId(Math.random().toString(36).slice(2, 12));
+    if (stable !== readStored(DEVICE_ID_KEY)) writeStored(DEVICE_ID_KEY, stable);
+    return stable;
+  }
+
+  function sendDisplayHeartbeat() {
+    if (!authed || !socket || socket.readyState !== 1) return;
+    sendCmd(L.registerDisplayMessage(
+      ensureDeviceId(),
+      readProduct("getModel"),
+      L.linkedSamsungPlayer(lastRegistry)
+    ));
+  }
+
+  function startDisplayHeartbeat() {
+    stopDisplayHeartbeat();
+    sendDisplayHeartbeat();
+    heartbeatTimer = window.setInterval(sendDisplayHeartbeat, L.HEARTBEAT_MS);
+  }
+
   function armWatchdog() {
     clearWatchdog();
     watchdog = window.setTimeout(function () {
@@ -252,6 +293,8 @@
     clearRetry();
     clearWatchdog();
     clearRegistryTimer();
+    stopDisplayHeartbeat();
+    lastRegistry = null;
     pending = {};
     subs = {};
     subscribedKey = "";
@@ -282,6 +325,7 @@
     socket.onclose = function () {
       socket = null;
       authed = false;
+      stopDisplayHeartbeat();
       if (closing) {
         closing = false;
         return;
@@ -310,6 +354,7 @@
       authRejected = true;
       clearRetry();
       clearWatchdog();
+      stopDisplayHeartbeat();
       showSettings("Home Assistant rejected the access token.");
       return;
     }
@@ -321,6 +366,7 @@
       clearWatchdog();
       hideBanner();
       requestRegistry();
+      startDisplayHeartbeat();
       return;
     }
     if (msg.type === "result") {
@@ -338,8 +384,10 @@
         return;
       }
       if (kind === "config/entity_registry/list_for_display" || kind === "config/entity_registry/list") {
+        lastRegistry = msg.result;
         resolved = L.resolveSpinJam(msg.result);
         subscribeResolved();
+        sendDisplayHeartbeat();
       }
       return;
     }

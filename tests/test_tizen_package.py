@@ -42,6 +42,8 @@ def test_wgt_matches_source_and_stays_out_of_the_integration() -> None:
     assert "/api/websocket" in logic
     assert "list_for_display" in script
     assert "subscribe_entities" in script
+    assert "register_display" in logic
+    assert "sendDisplayHeartbeat" in script
     assert "lyric_lines" in logic
     assert "artwork_hd" in script
     assert "entity_picture" in logic
@@ -67,7 +69,7 @@ def test_wgt_matches_source_and_stays_out_of_the_integration() -> None:
     assert "http://developer.samsung.com/privilege/productinfo" in manifest
     assert "http://tizen.org/privilege/power" in manifest
     assert "allow-navigation" in manifest
-    assert 'version="0.8.1"' in manifest
+    assert 'version="0.9.0"' in manifest
 
     readme = (TIZEN / "README.md").read_text(encoding="utf-8")
     assert "long-lived" in readme.lower()

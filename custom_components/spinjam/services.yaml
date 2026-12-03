@@ -34,21 +34,25 @@ clear_lock:
 start:
   name: Start SpinJam display
   description: >
-    Start source tracking and a display session. Selects a configured display
-    (or keeps select.spinjam_display) and fires spinjam_start. When built-in
-    display launch is enabled, a Google Cast entity gets the Lovelace view
-    and a Samsung TV entity launches the SpinJam Tizen app
-    (media_player.play_media, media type app). Same as turning on
-    switch.spinjam_cast. The television and the Tizen application id both
-    come from options. Requires a one-time dashboard (see docs/TV_CAST.md).
+    Start source tracking and a display session. Selects a display
+    (or keeps select.spinjam_display) and fires spinjam_start. The display
+    may be a friendly name or a media_player entity id. Cast players and
+    TVs running the SpinJam app are included, plus any displays saved in
+    options. When built-in display launch is enabled, a Google Cast entity
+    gets the Lovelace view and a Samsung TV entity launches the SpinJam
+    Tizen app (media_player.play_media, media type app). Same as turning on
+    switch.spinjam_cast. The Tizen application id comes from options.
+    Requires a one-time dashboard (see docs/TV_CAST.md).
   fields:
     display:
       name: Display
-      description: Optional media_player entity id; must be one of the configured displays.
+      description: >
+        Optional. A Display select friendly name, an older option string, or a
+        media_player entity id. Cast media players and TVs running the SpinJam
+        app are accepted, as well as displays saved in options.
       required: false
       selector:
-        entity:
-          domain: media_player
+        text:
 
 stop:
   name: Stop SpinJam display
@@ -57,6 +61,42 @@ stop:
     spinjam_stop. Cast entities use media_player.turn_off (quits the Cast
     app). Samsung TVs get the Home key so the panel stays on, unless power
     off on stop is enabled. Same as turning off switch.spinjam_cast.
+
+register_display:
+  name: Register display
+  description: >
+    Heartbeat from a SpinJam display, such as the Tizen app. Send a stable
+    device id and a friendly name when the app connects, and about once a
+    minute after that. select.spinjam_display lists the screen until the
+    heartbeat expires. A non-admin long-lived token can call this service.
+  fields:
+    device_id:
+      name: Device id
+      description: Stable id for this screen, such as the TV DUID or a stored install id.
+      required: true
+      selector:
+        text:
+    name:
+      name: Name
+      description: Friendly name to show on the Display select.
+      required: false
+      selector:
+        text:
+    friendly_name:
+      name: Friendly name
+      description: Alias of name.
+      required: false
+      selector:
+        text:
+    media_player:
+      name: Linked media player
+      description: >
+        Optional media_player entity id for this screen, when the app knows it.
+        SpinJam launches that entity. Without it, the screen is still listed.
+      required: false
+      selector:
+        entity:
+          domain: media_player
 
 create_dashboard:
   name: Create or refresh SpinJam dashboard

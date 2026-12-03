@@ -42,7 +42,7 @@ When a configured Sonos/Port player’s source is **Line-in**, SpinJam uses the 
    - `media_player.turntable` (Music Assistant)
    - Sonos rooms (`media_player.living_room`, `media_player.kitchen`, …)
    - Optional vinyl: `media_player.spinjam_turntable` (after the capture node is up)
-6. Optionally select **Displays** (Google Cast or Samsung TV), for example `media_player.example_tv` or `media_player.living_room_frame`
+6. Optionally select **Displays** (Google Cast or Samsung TV), for example `media_player.example_tv`. The Display select also picks up Cast players and the SpinJam Tizen app by itself, so this list is only for extras.
 7. Enable lyrics; leave sync / lyric offsets at `0` until you calibrate
 
 The TV card ships with the integration (`/spinjam/spinjam-lyrics-card.js?v=…`). The Cast view is one full-screen card (`mode: cast`): lyrics on is the split layout, lyrics off is the full-bleed stage. `spinjam-now-playing-card` remains a deprecated alias.
@@ -60,7 +60,7 @@ Copy `custom_components/spinjam` into your HA `config/custom_components/spinjam`
 
 ### Samsung Frame TV, without Cast
 
-Install the Tizen app from [`tizen/`](tizen/README.md) (developer mode, your own certificate, then the `.wgt`). It is not copied in by HACS. The app draws now-playing itself; it does not load a Lovelace dashboard. On first launch the TV asks for the Home Assistant base address and a long-lived access token for a non-admin user. Trusted networks are no longer required. In SpinJam options, pick that TV’s media player and set the **Tizen application id** from your certificate (for example `AbCdEfGhIj.Display`). The Cast switch then launches the app via the Samsung TV integration.
+Install the Tizen app from [`tizen/`](tizen/README.md) (developer mode, your own certificate, then the `.wgt`). It is not copied in by HACS. The app draws now-playing itself; it does not load a Lovelace dashboard. On first launch the TV asks for the Home Assistant base address and a long-lived access token for a non-admin user. Trusted networks are no longer required. When the app connects it calls `spinjam.register_display` (and again about once a minute) so the Display select lists that TV. Set the **Tizen application id** from your certificate (for example `AbCdEfGhIj.Display`). If the Samsung TV integration has exactly one media player, the app links that entity and the Cast switch launches it. Otherwise pick the TV under Displays.
 
 **Frame Art Mode** (default off) can push the album cover when lyrics are off if `samsungtvws` or `samsungframetv` is installed next to Home Assistant. Limits: [`docs/TV_CAST.md`](docs/TV_CAST.md#samsung-frame-tv-tizen).
 
@@ -69,7 +69,7 @@ Install the Tizen app from [`tizen/`](tizen/README.md) (developer mode, your own
 | Entity | Role |
 | --- | --- |
 | `switch.spinjam_cast` | **On/off.** On = wake + show the dashboard (Cast or the Samsung Tizen app) + tracking (`spinjam.start`); off = quit Cast or send Home on a Samsung TV, tracking off, clear now-playing (`spinjam.stop`). Tracking is derived from this switch. It starts **off** after every Home Assistant restart and does not resume a previous session. The old `switch.spinjam_tracking` entity is removed on upgrade. |
-| `select.spinjam_display` | Which configured Cast or Samsung TV display to use. Options are friendly names (area or entity id if two share a name). The stored selection stays the media_player entity id. |
+| `select.spinjam_display` | Which screen to use. Options are filled from Cast `media_player` entities, from TVs running the SpinJam app, and from any displays saved in options. Names come from the entity registry or the app. A short dropout keeps the current choice for 5 minutes. Automations can pass that name or the entity id. |
 | `select.spinjam_source` | **Source.** `Automatic` (default) ranks configured players (playing over paused, sticky within a track). Any other option follows only that player, including the vinyl player when one is configured. Restored across restarts. |
 | `switch.spinjam_lyrics` | On (default) fetches/shows the two-panel lyrics layout. Off switches live to one full-width stage (blurred cover, centred art, title, artist, album, slim progress) and sets `lyrics_status` to `disabled`. No Cast restart. |
 

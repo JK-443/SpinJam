@@ -92,9 +92,19 @@ SERVICE_CLEAR_LOCK = "clear_lock"
 SERVICE_START = "start"
 SERVICE_STOP = "stop"
 SERVICE_CREATE_DASHBOARD = "create_dashboard"
+SERVICE_REGISTER_DISPLAY = "register_display"
 
 EVENT_SPINJAM_START = "spinjam_start"
 EVENT_SPINJAM_STOP = "spinjam_stop"
+# Native app heartbeat. ``spinjam.register_display`` is the path the Tizen
+# app uses (a non-admin token cannot fire events). Either input is accepted.
+EVENT_SPINJAM_DISPLAY_HEARTBEAT = "spinjam_display_heartbeat"
+
+# App announces itself on connect and about once a minute. Three missed
+# beats and the display is treated as offline.
+DISPLAY_HEARTBEAT_TTL_SEC = 180.0
+# Keep the current selection this long after its device goes offline.
+DISPLAY_OFFLINE_GRACE_SEC = 300.0
 
 SOURCE_KIND_STREAM = "stream"
 SOURCE_KIND_VINYL = "vinyl"
