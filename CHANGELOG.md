@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1
+
+- Synced lyrics keep LRCLIB word and syllable timings. A Lyricsfile (`lines[].words`, flagged by `hasWordSync`) is used ahead of line-only LRC. When `/api/get` is only line-synced, a duration match from `/api/search` that has word sync replaces it. The lyrics cache key version changed so older line-only hits are fetched again.
+- The Samsung Tizen app fills each word or syllable as it is sung. A line with no word times still sweeps across the line.
+
 ## 0.9.0
 
 - `select.spinjam_display` builds its options from Cast `media_player` entities in the entity registry, from TVs running the SpinJam app, and from displays saved in options.

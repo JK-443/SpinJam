@@ -148,6 +148,71 @@ def test_normalize_fallback_providers_preserves_order() -> None:
 
 
 @pytest.mark.asyncio
+async def test_line_only_get_prefers_duration_matched_word_sync() -> None:
+    """A line-synced /api/get must not hide a search hit with hasWordSync."""
+    fixtures = Path(__file__).resolve().parent / "fixtures" / "lrclib"
+    get_body = json.loads((fixtures / "get_line_only.json").read_text(encoding="utf-8"))
+    search_body = json.loads(
+        (fixtures / "search_with_word_sync.json").read_text(encoding="utf-8")
+    )
+
+    def handler(url: str, _kwargs: dict[str, Any]) -> _Response:
+        if url == LRCLIB_API:
+            return _Response(200, get_body)
+        if url == LRCLIB_SEARCH_API:
+            return _Response(200, search_body)
+        raise AssertionError(url)
+
+    client, session, _clock = _client(handler)
+    found = await client.fetch(
+        artist="Northwind",
+        title="Paper Lantern",
+        album="Harbor Lights",
+        duration=184,
+        fallback_providers=[],
+    )
+    assert found.status == LYRICS_STATUS_SYNCED
+    assert found.result is not None
+    assert found.result.lines[0].text == "Hold the lantern"
+    assert [(word.text, word.start, word.end) for word in found.result.lines[0].words] == [
+        ("Hold ", 1.2, 1.7),
+        ("the ", 1.7, 1.9),
+        ("lantern", 1.9, 2.8),
+    ]
+    assert [word.text for word in found.result.lines[1].words] == ["Ram-", "pa-", "pam"]
+    assert "".join(word.text for word in found.result.lines[1].words) == "Ram-pa-pam"
+    assert found.result.lines[0].text != "Line only chorus"
+    assert found.result.lines[0].text != "Legacy words"
+    assert session.urls() == [LRCLIB_API, LRCLIB_SEARCH_API]
+
+
+@pytest.mark.asyncio
+async def test_word_sync_get_does_not_search() -> None:
+    fixtures = Path(__file__).resolve().parent / "fixtures" / "lrclib"
+    search_body = json.loads(
+        (fixtures / "search_with_word_sync.json").read_text(encoding="utf-8")
+    )
+    word_sync = next(row for row in search_body if row["id"] == 1002)
+
+    def handler(url: str, _kwargs: dict[str, Any]) -> _Response:
+        if url == LRCLIB_API:
+            return _Response(200, word_sync)
+        raise AssertionError(url)
+
+    client, session, _clock = _client(handler)
+    found = await client.fetch(
+        artist="Northwind",
+        title="Paper Lantern",
+        duration=186,
+        fallback_providers=[],
+    )
+    assert found.status == LYRICS_STATUS_SYNCED
+    assert found.result is not None
+    assert found.result.lines[1].words[0].text == "Ram-"
+    assert session.urls() == [LRCLIB_API]
+
+
+@pytest.mark.asyncio
 async def test_lrclib_get_404_then_search_prefers_synced() -> None:
     def handler(url: str, kwargs: dict[str, Any]) -> _Response:
         if url == LRCLIB_API:

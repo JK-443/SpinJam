@@ -118,6 +118,54 @@ test("lyrics on is the split view, lyrics off is the stage, idle waits", () => {
   assert.equal(L.lyricLookPosition(12.5, 250), 12.25);
 });
 
+test("word timings fill each syllable and a line without words sweeps", () => {
+  const lines = L.parseLyricLines([
+    {
+      t: 1.2,
+      end: 2.8,
+      text: "Hold the lantern",
+      words: [
+        { t: 1.2, end: 1.7, text: "Hold " },
+        { t: 1.7, end: 1.9, text: "the " },
+        { t: 1.9, end: 2.8, text: "lantern" },
+      ],
+    },
+    {
+      t: 4,
+      end: 4.9,
+      text: "Ram-pa-pam",
+      words: [
+        { t: 4, end: 4.2, text: "Ram-" },
+        { t: 4.2, end: 4.4, text: "pa-" },
+        { t: 4.4, end: 4.9, text: "pam" },
+      ],
+    },
+  ]);
+  assert.equal(lines[0].words[0].end, 1.7);
+  assert.equal(L.syllableFragment("Ram-"), true);
+  assert.equal(L.syllableFragment("pa-"), true);
+  assert.equal(L.syllableFragment("pam"), false);
+  assert.equal(L.syllableFragment("Hold "), false);
+  const early = L.lyricSweep(lines[0], lines[1].t, 1.45);
+  assert.equal(Array.prototype.join.call(early.fills, ","), "50,0,0");
+  assert.equal(early.done, false);
+  const mid = L.lyricSweep(lines[1], NaN, 4.3);
+  assert.equal(mid.fills[0], 100);
+  assert.equal(mid.fills[1], 50);
+  assert.equal(mid.fills[2], 0);
+  assert.equal(mid.done, false);
+  const lineOnly = L.lyricSweep({ t: 10, text: "Hello there" }, 14, 12);
+  assert.equal(lineOnly.fills.length, 1);
+  assert.ok(lineOnly.fills[0] > 70 && lineOnly.fills[0] < 85);
+  const bare = L.parseLyricLines([{ t: 1, text: "Hello" }]);
+  const rich = L.parseLyricLines([
+    { t: 1, text: "Hello", words: [{ t: 1, text: "Hello" }] },
+  ]);
+  const upgraded = L.mergeLyricLines(bare, rich, false);
+  assert.equal(upgraded.length, 1);
+  assert.equal(upgraded[0].words[0].text, "Hello");
+});
+
 test("lyric lines merge by timestamp and a seek can move backward", () => {
   const first = L.parseLyricLines([
     { t: 1, text: "One" },

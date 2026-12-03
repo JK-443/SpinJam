@@ -208,7 +208,7 @@ Official card: `custom:spinjam-lyrics-card`. On a 16:9 Cast dashboard the Now vi
 
 Timing uses a **shared clock**: `media_position + (last_updated − media_position_updated_at)`, then advanced with `performance.now()` — the TV’s `Date.now()` is never compared to HA.
 
-`lyric_lines` may include per-line `words: [{t, text}]` from LRCLIB enhanced tags. Attributes are capped (~120 lines) and **windowed** around the current position so long tracks stay light on a Pi 4.
+`lyric_lines` may include per-line `words: [{t, text, end?}]` from an LRCLIB Lyricsfile (or enhanced LRC tags). `t` and `end` are seconds. The Cast card and the Tizen app fill each word or syllable; a line with no words sweeps across the whole line. Attributes are capped (~120 lines) and **windowed** around the current position so long tracks stay light on a Pi 4.
 
 Cast renders at **1080p** even on 4K TVs; the layout is tuned for that.
 
