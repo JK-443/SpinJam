@@ -19,6 +19,8 @@ import {
   formatLyricDelay,
   formatLyricDelaySeconds,
   lyricDelayToast,
+  mergeLyricWindow,
+  lyricWindowSignature,
 } from "../custom_components/spinjam/www/spinjam-card-layout.js";
 
 test("lyrics on keeps the two-panel layout", () => {
@@ -173,4 +175,24 @@ test("narrow card still keeps a square that fits the width", () => {
   const size = stageArtSizePx(1000, 400, 1000);
   assert.ok(size <= 400 * 0.46 + 1);
   assert.ok(size >= 96);
+});
+
+test("lyric windows merge and pick up word timings without dropping earlier lines", () => {
+  const first = [
+    { t: 1, text: "One" },
+    { t: 5, text: "Five" },
+  ];
+  const later = [
+    { t: 5, text: "Five", words: [{ t: 5, text: "Five" }] },
+    { t: 9, text: "Nine" },
+  ];
+  const merged = mergeLyricWindow(first, later, false);
+  assert.deepEqual(
+    merged.map((line) => line.text),
+    ["One", "Five", "Nine"]
+  );
+  assert.equal(merged[1].words[0].text, "Five");
+  assert.notEqual(lyricWindowSignature(first), lyricWindowSignature(merged));
+  const replaced = mergeLyricWindow(merged, [{ t: 0, text: "Other" }], true);
+  assert.deepEqual(replaced.map((line) => line.text), ["Other"]);
 });

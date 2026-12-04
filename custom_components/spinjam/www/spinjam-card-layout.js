@@ -164,6 +164,58 @@ export function castLyricLineMaxPx(innerWidth, emphasis = LYRIC_EMPHASIS_SCALE) 
   return inner / scale;
 }
 
+/** Identity for one lyric row: timestamp plus text. */
+export function lyricLineKey(line) {
+  const t = Number(line && line.t);
+  const text = line && line.text != null ? String(line.text) : "";
+  return (Number.isFinite(t) ? "t" + t : "x") + "\n" + text;
+}
+
+/**
+ * Stitch a sliding lyric window onto lines already on screen.
+ * A later window can add word timings to a line that arrived without them.
+ * ``replace`` drops the previous song.
+ */
+export function mergeLyricWindow(previous, incoming, replace) {
+  if (replace || !previous || !previous.length) return (incoming || []).slice();
+  const seen = new Map();
+  const out = [];
+  const add = (line) => {
+    if (!line) return;
+    const key = lyricLineKey(line);
+    const prior = seen.get(key);
+    if (prior) {
+      const incomingWords = line.words && line.words.length;
+      const keptWords = prior.line.words && prior.line.words.length;
+      if (incomingWords && !keptWords) {
+        out[prior.index] = line;
+        seen.set(key, { index: prior.index, line });
+      }
+      return;
+    }
+    seen.set(key, { index: out.length, line });
+    out.push(line);
+  };
+  previous.forEach(add);
+  (incoming || []).forEach(add);
+  const timed = out.every((line) => Number.isFinite(Number(line.t)));
+  if (timed) out.sort((a, b) => Number(a.t) - Number(b.t));
+  return out;
+}
+
+/** Changes when lines are added or word timings show up, not on every poll. */
+export function lyricWindowSignature(lines) {
+  if (!lines || !lines.length) return "0";
+  const marks = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const words = lines[i].words;
+    if (words && words.length) marks.push(i + ":" + words.length);
+  }
+  const first = lines[0];
+  const last = lines[lines.length - 1];
+  return [lines.length, first.t, first.text, last.t, last.text, marks.join(",")].join("|");
+}
+
 /** "Lyrics +250 ms later, now +2.25 s" */
 export function lyricDelayToast(previousMs, nextMs) {
   const delta = Number(nextMs) - Number(previousMs);

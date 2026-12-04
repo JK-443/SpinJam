@@ -123,6 +123,7 @@ from .lyrics import (
     LyricsLookup,
     LyricsResult,
     annotate_lyrics_duration,
+    limit_lyric_lines,
     line_at,
     lines_payload,
     lyrics_kind,
@@ -367,9 +368,9 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
             lyric_pos = max(0.0, float(active.position) - (lyric_offset / 1000.0))
 
         if lyrics is not None and status == LYRICS_STATUS_PLAIN:
-            lyric_lines = [
-                {"text": line.text} for line in lyrics.lines[:LYRIC_LINES_ATTR_MAX]
-            ]
+            lyric_lines = limit_lyric_lines(
+                [{"text": line.text} for line in lyrics.lines[:LYRIC_LINES_ATTR_MAX]]
+            )
         elif lyrics is not None and status == LYRICS_STATUS_SYNCED and lyrics.lines:
             if lyric_pos is not None:
                 lyric_current, lyric_next = line_at(lyrics.lines, lyric_pos)

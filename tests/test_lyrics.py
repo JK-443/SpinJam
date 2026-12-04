@@ -3,12 +3,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from custom_components.spinjam.const import LYRICS_CACHE_VERSION
+from custom_components.spinjam.const import LYRICS_CACHE_VERSION, LYRIC_LINES_MAX_BYTES
 from custom_components.spinjam.lyrics import (
+    LyricLine,
     LyricsCache,
+    LyricWord,
     _lrclib_result,
     line_at,
     lines_payload,
+    lyric_lines_byte_size,
     parse_lrc,
     parse_lyricsfile,
     parse_word_tags,
@@ -93,6 +96,34 @@ def test_lines_payload_windows_around_position() -> None:
     texts = [row["text"] for row in payload]
     assert "Line 100" in texts
     assert "Line 0" not in texts
+
+
+def test_lines_payload_keeps_word_timings_near_the_playhead_under_the_byte_budget() -> None:
+    """A word-synced song must not push the attribute over the recorder cap."""
+    lines = []
+    for index in range(80):
+        words = tuple(
+            LyricWord(
+                text=f"syllable-{index}-{part} ",
+                start=index + part / 10,
+                end=index + (part + 1) / 10,
+            )
+            for part in range(12)
+        )
+        text = "".join(word.text for word in words).strip()
+        lines.append(
+            LyricLine(start=float(index), text=text, words=words, end=float(index + 1))
+        )
+    payload = lines_payload(tuple(lines), position=40.0, max_lines=120, before=40)
+    assert payload is not None
+    assert lyric_lines_byte_size(payload) <= LYRIC_LINES_MAX_BYTES
+    current = next(row for row in payload if row["t"] == 40.0)
+    assert current["words"]
+    assert current["words"][0]["text"].startswith("syllable-40-")
+    # Lines far from the playhead drop word timings before the current line does.
+    far = [row for row in payload if row["t"] == 0.0]
+    if far:
+        assert "words" not in far[0]
 
 
 def test_parse_lyricsfile_word_times_and_syllable_fragments() -> None:

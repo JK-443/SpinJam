@@ -4,12 +4,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
+import time
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 
 _LOGGER = logging.getLogger(__name__)
+
+_MA_DOMAIN = "music_assistant"
+_MA_SERVICE = "get_queue"
+_PLAYER_DOMAIN = "media_player"
+# How long a miss or a failed queue call stays quiet.
+_QUEUE_RETRY_SEC = 120.0
 
 # Attribute names seen on Music Assistant / generic media players.
 _TITLE_KEYS = (
@@ -200,6 +209,128 @@ def _item_dict_to_next(item: dict[str, Any], *, source: str) -> NextTrackInfo | 
     )
 
 
+@dataclass
+class _QueueCacheEntry:
+    ma_entity_id: str | None
+    expires: float
+    retry_at: float = 0.0
+    logged: bool = False
+
+
+_queue_cache: dict[str, _QueueCacheEntry] = {}
+
+
+def clear_music_assistant_queue_cache() -> None:
+    """Drop remembered queue lookups. Tests use this."""
+    _queue_cache.clear()
+
+
+def devices_share_hardware(left: Any, right: Any) -> bool:
+    """True when two device-registry entries are one physical player.
+
+    A shared device id, a via-device link, or any overlapping identifier or
+    connection counts. Nothing here is specific to one speaker brand.
+    """
+    if left is None or right is None:
+        return False
+    if getattr(left, "id", None) and left.id == right.id:
+        return True
+    left_via = getattr(left, "via_device_id", None)
+    right_via = getattr(right, "via_device_id", None)
+    if left_via and left_via == getattr(right, "id", None):
+        return True
+    if right_via and right_via == getattr(left, "id", None):
+        return True
+    left_ids = set(getattr(left, "identifiers", ()) or ())
+    right_ids = set(getattr(right, "identifiers", ()) or ())
+    if left_ids and right_ids and (left_ids & right_ids):
+        return True
+    left_connections = set(getattr(left, "connections", ()) or ())
+    right_connections = set(getattr(right, "connections", ()) or ())
+    return bool(
+        left_connections and right_connections and (left_connections & right_connections)
+    )
+
+
+def _music_assistant_players(ent_reg: er.EntityRegistry) -> list[er.RegistryEntry]:
+    found: list[er.RegistryEntry] = []
+    for entry in ent_reg.entities.values():
+        if entry.disabled_by is not None:
+            continue
+        if entry.domain != _PLAYER_DOMAIN or entry.platform != _MA_DOMAIN:
+            continue
+        found.append(entry)
+    found.sort(key=lambda entry: entry.entity_id)
+    return found
+
+
+def music_assistant_queue_entity(hass: HomeAssistant, entity_id: str) -> str | None:
+    """Return the Music Assistant media player to ask for this player's queue.
+
+    The entity itself is used when its registry platform is Music Assistant.
+    Otherwise the Music Assistant player that shares a device, identifier, or
+    connection is used. ``None`` means the queue must not be queried.
+    """
+    ent_reg = er.async_get(hass)
+    source = ent_reg.async_get(entity_id)
+    if source is None or source.disabled_by is not None:
+        return None
+    if source.domain == _PLAYER_DOMAIN and source.platform == _MA_DOMAIN:
+        return source.entity_id
+
+    dev_reg = dr.async_get(hass)
+    source_device = (
+        dev_reg.async_get(source.device_id) if source.device_id else None
+    )
+    players = _music_assistant_players(ent_reg)
+    if source_device is None:
+        return None
+
+    same_device: list[str] = []
+    linked: list[str] = []
+    for player in players:
+        if not player.device_id:
+            continue
+        if player.device_id == source_device.id:
+            same_device.append(player.entity_id)
+            continue
+        other = dev_reg.async_get(player.device_id)
+        if devices_share_hardware(source_device, other):
+            linked.append(player.entity_id)
+    if same_device:
+        return same_device[0]
+    if linked:
+        return linked[0]
+    return None
+
+
+def _remember_queue(
+    entity_id: str,
+    ma_entity_id: str | None,
+    *,
+    failed: bool,
+    log: str | None = None,
+) -> None:
+    now = time.monotonic()
+    entry = _queue_cache.get(entity_id)
+    if entry is None or entry.ma_entity_id != ma_entity_id:
+        entry = _QueueCacheEntry(
+            ma_entity_id=ma_entity_id,
+            expires=now + _QUEUE_RETRY_SEC,
+        )
+        _queue_cache[entity_id] = entry
+    entry.ma_entity_id = ma_entity_id
+    entry.expires = now + _QUEUE_RETRY_SEC
+    if failed:
+        if not entry.logged and log:
+            _LOGGER.debug(log)
+            entry.logged = True
+        entry.retry_at = now + _QUEUE_RETRY_SEC
+    else:
+        entry.retry_at = 0.0
+        entry.logged = False
+
+
 async def async_resolve_next_track(
     hass: HomeAssistant, entity_id: str
 ) -> NextTrackInfo | None:
@@ -210,25 +341,57 @@ async def async_resolve_next_track(
         if from_attrs is not None:
             return from_attrs
 
-    if not hass.services.has_service("music_assistant", "get_queue"):
+    if not hass.services.has_service(_MA_DOMAIN, _MA_SERVICE):
         return None
+
+    now = time.monotonic()
+    cached = _queue_cache.get(entity_id)
+    if cached is not None and now < cached.expires:
+        queue_entity = cached.ma_entity_id
+        if queue_entity is None or now < cached.retry_at:
+            return None
+    else:
+        queue_entity = music_assistant_queue_entity(hass, entity_id)
+        if queue_entity is None:
+            _remember_queue(
+                entity_id,
+                None,
+                failed=True,
+                log=(
+                    "Skipping music_assistant.get_queue for %s; no Music Assistant"
+                    " player is registered for that device" % entity_id
+                ),
+            )
+            return None
+        _remember_queue(entity_id, queue_entity, failed=False)
 
     try:
         result = await hass.services.async_call(
-            "music_assistant",
-            "get_queue",
-            {"entity_id": entity_id},
+            _MA_DOMAIN,
+            _MA_SERVICE,
+            {"entity_id": queue_entity},
             blocking=True,
             return_response=True,
         )
     except (HomeAssistantError, TypeError, ValueError) as err:
-        _LOGGER.debug("music_assistant.get_queue unavailable for %s: %s", entity_id, err)
+        _remember_queue(
+            entity_id,
+            queue_entity,
+            failed=True,
+            log=f"music_assistant.get_queue unavailable for {queue_entity}: {err}",
+        )
         return None
     except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("music_assistant.get_queue failed for %s: %s", entity_id, err)
+        _remember_queue(
+            entity_id,
+            queue_entity,
+            failed=True,
+            log=f"music_assistant.get_queue failed for {queue_entity}: {err}",
+        )
         return None
 
+    _remember_queue(entity_id, queue_entity, failed=False)
     # HA return_response may nest under entity_id.
-    if isinstance(result, dict) and entity_id in result:
-        return _parse_ma_queue_payload(result[entity_id])
+    if isinstance(result, dict) and queue_entity in result:
+        return _parse_ma_queue_payload(result[queue_entity])
     return _parse_ma_queue_payload(result)

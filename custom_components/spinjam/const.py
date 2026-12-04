@@ -224,5 +224,11 @@ ARTWORK_DISK_CACHE_DIR = "spinjam"
 ARTWORK_DISK_CACHE_FILE = "artwork_cache.json"
 
 # lyric_lines attribute: hard cap; window keeps context around the current line.
+# The byte budget stays under Home Assistant's 16 KiB recorder limit with room
+# for the other now-playing attributes. Word timings outside a small radius
+# are dropped only when the window would otherwise exceed that budget.
 LYRIC_LINES_ATTR_MAX = 120
 LYRIC_LINES_WINDOW_BEFORE = 40
+LYRIC_LINES_MAX_BYTES = 12_288
+LYRIC_WORD_LINES_BEFORE = 2
+LYRIC_WORD_LINES_AFTER = 12
