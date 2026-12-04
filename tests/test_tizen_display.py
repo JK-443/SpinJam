@@ -10,7 +10,8 @@ import pytest
 pytest.importorskip("pytest_homeassistant_custom_component")
 
 from homeassistant.const import CONF_NAME
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -34,6 +35,7 @@ from custom_components.spinjam.const import (
     CONF_VIEW_PATH,
     DOMAIN,
     EVENT_SPINJAM_START,
+    FRAME_ART_SOCKET_TIMEOUT_SEC,
 )
 from custom_components.spinjam.coordinator import SpinJamCoordinator
 from custom_components.spinjam.frame_art import (
@@ -81,6 +83,40 @@ def _register(hass: HomeAssistant, entity_id: str, platform: str) -> None:
     )
 
 
+def _link_frame_device(hass: HomeAssistant, *, with_remote: bool) -> str | None:
+    """Put the example Frame and, optionally, its remote on one device."""
+    tv = MockConfigEntry(
+        domain="samsungtv",
+        data={"host": "frame.example", "token": "test-token"},
+        unique_id="example-frame-device",
+    )
+    tv.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=tv.entry_id,
+        identifiers={("samsungtv", "example-frame")},
+    )
+    registry = er.async_get(hass)
+    registry.async_get_or_create(
+        "media_player",
+        "samsungtv",
+        "example_frame_player",
+        suggested_object_id="example_frame",
+        config_entry=tv,
+        device_id=device.id,
+    )
+    if not with_remote:
+        return None
+    remote = registry.async_get_or_create(
+        "remote",
+        "samsungtv",
+        "example_frame_remote",
+        suggested_object_id="example_frame",
+        config_entry=tv,
+        device_id=device.id,
+    )
+    return remote.entity_id
+
+
 def _options(**extra: object) -> dict:
     base = {
         CONF_SYNC_OFFSET_MS: 0,
@@ -119,6 +155,8 @@ def test_tizen_app_id_must_look_like_an_installed_id() -> None:
 
 
 class _Art:
+    """samsungtvws 3.0 ``SamsungTVArt`` shape: keywords, not a positional port."""
+
     def __init__(self) -> None:
         self.uploaded = None
         self.selected = None
@@ -129,25 +167,52 @@ class _Art:
     def supported(self) -> bool:
         return self.support
 
-    def upload(self, data: bytes, file_type: str = "JPEG", matte: str = "none") -> str:
-        self.uploaded = (data, file_type, matte)
+    def upload(
+        self,
+        file: bytes,
+        matte: str = "shadowbox_polar",
+        portrait_matte: str = "shadowbox_polar",
+        file_type: str = "png",
+        date: str | None = None,
+    ) -> str:
+        self.uploaded = (file, file_type, matte, portrait_matte, date)
         return "MY-1"
 
-    def select_image(self, content_id: str, show: bool = True) -> None:
-        self.selected = (content_id, show)
+    def select_image(
+        self, content_id: str, category: str | None = None, show: bool = True
+    ) -> None:
+        self.selected = (content_id, category, show)
 
-    def set_artmode(self, on: bool) -> None:
-        self.mode = on
+    def set_artmode(self, mode: bool | str) -> None:
+        self.mode = mode
 
-    def delete(self, content_id: str) -> None:
+    def delete(self, content_id: str) -> bool:
         self.deleted = content_id
+        return True
 
 
 class _Client:
-    def __init__(self, host: str, port: int = 8002, token: str | None = None, name: str = "") -> None:
+    """samsungtvws 3.0 ``SamsungTVWS`` constructor.
+
+    A positional port lands in ``token`` and then collides with ``token=``.
+    """
+
+    def __init__(
+        self,
+        host: str,
+        token: str | None = None,
+        token_file: str | None = None,
+        port: int = 8001,
+        timeout: float | None = None,
+        key_press_delay: float = 1,
+        name: str = "SamsungTvRemote",
+    ) -> None:
         self.host = host
-        self.port = port
         self.token = token
+        self.token_file = token_file
+        self.port = port
+        self.timeout = timeout
+        self.key_press_delay = key_press_delay
         self.name = name
         self.art_api = _Art()
         self.closed = False
@@ -164,9 +229,24 @@ def test_push_cover_uses_the_host_and_token_it_was_given() -> None:
 
     class _Recording(_Client):
         def __init__(
-            self, host: str, port: int = 8002, token: str | None = None, name: str = ""
+            self,
+            host: str,
+            token: str | None = None,
+            token_file: str | None = None,
+            port: int = 8001,
+            timeout: float | None = None,
+            key_press_delay: float = 1,
+            name: str = "SamsungTvRemote",
         ) -> None:
-            super().__init__(host, port, token=token, name=name)
+            super().__init__(
+                host,
+                token=token,
+                token_file=token_file,
+                port=port,
+                timeout=timeout,
+                key_press_delay=key_press_delay,
+                name=name,
+            )
             created["client"] = self
 
     content_id = push_cover_sync(
@@ -181,15 +261,110 @@ def test_push_cover_uses_the_host_and_token_it_was_given() -> None:
     assert content_id == "MY-1"
     assert client.host == "frame.example"
     assert client.token == "test-token"
+    assert client.port == 8002
+    assert client.name == "SpinJam"
+    assert client.timeout == FRAME_ART_SOCKET_TIMEOUT_SEC
+    assert client.art_api.uploaded is not None
+    assert client.art_api.uploaded[1:3] == ("JPEG", "none")
+    assert client.art_api.selected == ("MY-1", None, True)
     assert client.art_api.deleted == "MY-0"
     assert client.art_api.mode is True
     assert client.closed is True
 
 
+def test_push_cover_uses_keywords_on_the_samsungtvws_3_constructor() -> None:
+    """A positional port raises TypeError on the real 3.0 signature."""
+    with pytest.raises(TypeError, match="multiple values"):
+        _Client("frame.example", 8002, token="test-token", name="SpinJam")
+
+    created: dict[str, _Client] = {}
+
+    class _Recording(_Client):
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+            created["client"] = self
+
+    content_id = push_cover_sync(
+        _Recording,
+        "frame.example",
+        "test-token",
+        b"\xff\xd8\xff\x00",
+        "JPEG",
+        None,
+    )
+    client = created["client"]
+    assert content_id == "MY-1"
+    assert client.port == 8002
+    assert client.token == "test-token"
+    assert isinstance(client.port, int)
+
+
+def test_push_cover_falls_back_when_timeout_is_not_accepted() -> None:
+    created: dict[str, _Client] = {}
+
+    class _NoTimeout:
+        def __init__(
+            self,
+            host: str,
+            token: str | None = None,
+            token_file: str | None = None,
+            port: int = 8001,
+            key_press_delay: float = 1,
+            name: str = "SamsungTvRemote",
+        ) -> None:
+            self.inner = _Client(
+                host,
+                token=token,
+                token_file=token_file,
+                port=port,
+                name=name,
+                key_press_delay=key_press_delay,
+            )
+            created["client"] = self.inner
+
+        def art(self) -> _Art:
+            return self.inner.art()
+
+        def close(self) -> None:
+            self.inner.close()
+
+    assert (
+        push_cover_sync(
+            _NoTimeout,
+            "frame.example",
+            "test-token",
+            b"\xff\xd8\xff\x00",
+            "JPEG",
+            None,
+        )
+        == "MY-1"
+    )
+    assert created["client"].port == 8002
+    assert created["client"].token == "test-token"
+    assert created["client"].timeout is None
+
+
 def test_push_cover_skips_when_art_mode_is_not_supported(caplog: pytest.LogCaptureFixture) -> None:
     class _Unsupported(_Client):
-        def __init__(self, host: str, port: int = 8002, token: str | None = None, name: str = "") -> None:
-            super().__init__(host, port, token=token, name=name)
+        def __init__(
+            self,
+            host: str,
+            token: str | None = None,
+            token_file: str | None = None,
+            port: int = 8001,
+            timeout: float | None = None,
+            key_press_delay: float = 1,
+            name: str = "SamsungTvRemote",
+        ) -> None:
+            super().__init__(
+                host,
+                token=token,
+                token_file=token_file,
+                port=port,
+                timeout=timeout,
+                key_press_delay=key_press_delay,
+                name=name,
+            )
             self.art_api.support = False
 
     with caplog.at_level("WARNING"):
@@ -246,21 +421,19 @@ async def test_launch_without_an_app_id_does_not_call_the_tv() -> None:
 
 
 @pytest.mark.asyncio
-async def test_exit_sends_home_unless_power_off_is_requested() -> None:
-    hass = MagicMock()
-    hass.services.has_service.return_value = True
-    hass.services.async_call = AsyncMock()
+async def test_exit_sends_home_on_the_device_remote(hass: HomeAssistant) -> None:
+    remote_id = _link_frame_device(hass, with_remote=True)
+    assert remote_id is not None
+    calls: list[ServiceCall] = []
+
+    async def _capture(call: ServiceCall) -> None:
+        calls.append(call)
+
+    hass.services.async_register("remote", "send_command", _capture)
     assert await async_exit_tizen_app(hass, FRAME, power_off=False) is True
-    hass.services.async_call.assert_awaited_once_with(
-        "media_player",
-        "play_media",
-        {
-            "entity_id": FRAME,
-            "media_content_type": "channel",
-            "media_content_id": "KEY_HOME",
-        },
-        blocking=True,
-    )
+    assert len(calls) == 1
+    assert calls[0].data["entity_id"] == remote_id
+    assert calls[0].data["command"] == ["KEY_HOME"]
     with patch(
         "custom_components.spinjam.tizen_display.async_power_off_display",
         new_callable=AsyncMock,
@@ -268,6 +441,24 @@ async def test_exit_sends_home_unless_power_off_is_requested() -> None:
     ) as power:
         assert await async_exit_tizen_app(hass, FRAME, power_off=True) is True
     power.assert_awaited_once()
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_exit_skips_home_when_the_device_has_no_remote(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert _link_frame_device(hass, with_remote=False) is None
+    calls: list[ServiceCall] = []
+
+    async def _capture(call: ServiceCall) -> None:
+        calls.append(call)
+
+    hass.services.async_register("remote", "send_command", _capture)
+    with caplog.at_level("WARNING"):
+        assert await async_exit_tizen_app(hass, FRAME, power_off=False) is True
+    assert calls == []
+    assert not [rec for rec in caplog.records if rec.levelname == "WARNING"]
 
 
 @pytest.mark.asyncio
@@ -312,6 +503,116 @@ async def test_start_launches_the_tizen_app_for_a_samsung_tv(hass: HomeAssistant
     assert launch.await_args.args[1:] == (FRAME, APP_ID)
     show.assert_not_awaited()
     assert events[-1]["display"] == FRAME
+    await coordinator.async_shutdown()
+
+
+@pytest.mark.asyncio
+async def test_art_mode_start_skips_the_app_and_keeps_cast_on(
+    hass: HomeAssistant,
+) -> None:
+    entry = _entry(
+        unique_id=f"{DOMAIN}_art_only_start",
+        **{
+            CONF_FRAME_ART_MODE: True,
+            CONF_TIZEN_APP_ID: APP_ID,
+            CONF_LYRICS_ENABLED: True,
+        },
+    )
+    entry.add_to_hass(hass)
+    _register(hass, FRAME, "samsungtv")
+    coordinator = SpinJamCoordinator(hass, entry)
+    coordinator.async_request_refresh = AsyncMock()  # type: ignore[method-assign]
+    await coordinator.async_set_lyrics_enabled(False)
+    coordinator._current_artwork_url = lambda: "https://example.com/cover.jpg"  # type: ignore[method-assign]
+    with (
+        patch(
+            "custom_components.spinjam.coordinator.async_launch_tizen_app",
+            new_callable=AsyncMock,
+            return_value=True,
+        ) as launch,
+        patch(
+            "custom_components.spinjam.coordinator.async_fetch_artwork",
+            new_callable=AsyncMock,
+            return_value=(b"\xff\xd8\xff\x00", "JPEG"),
+        ),
+        patch(
+            "custom_components.spinjam.coordinator.async_push_cover",
+            new_callable=AsyncMock,
+            return_value="MY-1",
+        ) as push,
+    ):
+        await coordinator.async_start(FRAME)
+        await hass.async_block_till_done()
+        assert coordinator.cast_active is True
+        launch.assert_not_awaited()
+        push.assert_awaited()
+        assert push.await_args.args[1] == FRAME
+        assert coordinator._frame_art_active is True  # noqa: SLF001
+
+        with patch(
+            "custom_components.spinjam.coordinator.async_set_artmode",
+            new_callable=AsyncMock,
+            return_value=True,
+        ):
+            await coordinator.async_set_lyrics_enabled(True)
+            await hass.async_block_till_done()
+        launch.assert_awaited()
+        assert launch.await_args.args[1:] == (FRAME, APP_ID)
+        assert coordinator.cast_active is True
+    await coordinator.async_shutdown()
+
+
+@pytest.mark.asyncio
+async def test_art_mode_start_stays_on_without_a_tizen_app_id(
+    hass: HomeAssistant,
+) -> None:
+    entry = _entry(
+        unique_id=f"{DOMAIN}_art_only_no_app",
+        **{CONF_FRAME_ART_MODE: True, CONF_LYRICS_ENABLED: True},
+    )
+    entry.add_to_hass(hass)
+    _register(hass, FRAME, "samsungtv")
+    coordinator = SpinJamCoordinator(hass, entry)
+    coordinator.async_request_refresh = AsyncMock()  # type: ignore[method-assign]
+    await coordinator.async_set_lyrics_enabled(False)
+    with patch(
+        "custom_components.spinjam.coordinator.async_launch_tizen_app",
+        new_callable=AsyncMock,
+        return_value=False,
+    ) as launch:
+        await coordinator.async_start(FRAME)
+        await hass.async_block_till_done()
+    launch.assert_not_awaited()
+    assert coordinator.cast_active is True
+    await coordinator.async_shutdown()
+
+
+@pytest.mark.asyncio
+async def test_frame_art_with_lyrics_on_still_launches_the_tizen_app(
+    hass: HomeAssistant,
+) -> None:
+    entry = _entry(
+        unique_id=f"{DOMAIN}_art_lyrics_on",
+        **{
+            CONF_FRAME_ART_MODE: True,
+            CONF_TIZEN_APP_ID: APP_ID,
+            CONF_LYRICS_ENABLED: True,
+        },
+    )
+    entry.add_to_hass(hass)
+    _register(hass, FRAME, "samsungtv")
+    coordinator = SpinJamCoordinator(hass, entry)
+    coordinator.async_request_refresh = AsyncMock()  # type: ignore[method-assign]
+    with patch(
+        "custom_components.spinjam.coordinator.async_launch_tizen_app",
+        new_callable=AsyncMock,
+        return_value=True,
+    ) as launch:
+        await coordinator.async_start(FRAME)
+        await hass.async_block_till_done()
+    launch.assert_awaited()
+    assert launch.await_args.args[1:] == (FRAME, APP_ID)
+    assert coordinator.cast_active is True
     await coordinator.async_shutdown()
 
 

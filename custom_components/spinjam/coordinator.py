@@ -698,6 +698,14 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
         """Push the current cover to Frame Art Mode while lyrics are off."""
         return bool(self._options().get(CONF_FRAME_ART_MODE, DEFAULT_FRAME_ART_MODE))
 
+    def _samsung_frame_art_only(self) -> bool:
+        """True when Cast should upload Art Mode and leave the Tizen app closed.
+
+        The Lyrics switch (and the config lyrics option) are off, and Frame
+        Art Mode is on. Launching the app first would flash it over the cover.
+        """
+        return self.frame_art_mode and not self.lyrics_enabled
+
     @property
     def cast_active(self) -> bool:
         return self._cast_active
@@ -1357,7 +1365,9 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
                     target,
                 )
             elif kind == "samsungtv":
-                mode = "tizen"
+                # Lyrics off + Frame Art Mode: upload the cover, do not open
+                # the Tizen app first (it would flash over Art Mode).
+                mode = "art" if self._samsung_frame_art_only() else "tizen"
             else:
                 mode = "cast"
 
@@ -1451,11 +1461,20 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
     ) -> None:
         """Background wake → launch → verify; revert switch on failure.
 
-        ``mode`` is ``cast`` (Lovelace on a Google Cast device) or ``tizen``
-        (the SpinJam app on the Samsung TV the user selected).
+        ``mode`` is ``cast`` (Lovelace on a Google Cast device), ``tizen``
+        (the SpinJam app on the Samsung TV the user selected), or ``art``
+        (Frame Art Mode with lyrics off: upload the cover, do not launch
+        the app). Art mode keeps the Cast switch on even though nothing
+        was launched.
         """
         try:
-            if mode == "tizen":
+            if mode in ("tizen", "art"):
+                # Re-check after the refresh yield. Lyrics may have changed,
+                # and a skipped launch must not be treated as a failed one.
+                mode = "art" if self._samsung_frame_art_only() else "tizen"
+            if mode == "art":
+                ok = True
+            elif mode == "tizen":
                 ok = await async_launch_tizen_app(
                     self.hass, target, self.tizen_app_id
                 )
@@ -1475,12 +1494,12 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
                     self._async_set_cast_active(False)
                 return
             if self._cast_active and self._cast_display == target:
-                if mode == "tizen":
+                if mode in ("tizen", "art"):
                     # The TV app reconnects on its own. Relaunching on the
-                    # Cast interval would flash the dashboard.
+                    # Cast interval would flash the dashboard. Art-only mode
+                    # never opened the app; the same flag reset uploads the cover.
                     self._async_stop_recast()
-                    # Launching the app covers Art Mode. Drop the "already
-                    # showing" flag so lyrics-off uploads the cover again.
+                    # Drop the "already showing" flag so lyrics-off uploads again.
                     self._frame_art_active = False
                     self._maybe_schedule_frame_art(
                         self._current_artwork_url(), force=True

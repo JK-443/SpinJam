@@ -109,6 +109,6 @@ After the app is installed:
 
 SpinJam turns the TV on if it is off, then starts the application id as an app. It does not use a Cast device.
 
-Turning the switch off sends the Home key (`KEY_HOME`) so the app closes and the panel stays on. **Power off display when stopping** powers the TV off instead.
+Turning the switch off sends the Home key (`KEY_HOME`) with `remote.send_command` on the TV's remote entity so the app closes and the panel stays on. If that remote is missing, the key is skipped. **Power off display when stopping** powers the TV off instead. When Frame Art Mode is on and lyrics are off, Cast uploads the cover and does not launch this app first.
 
 Limitations are listed in [TV cast](../docs/TV_CAST.md#samsung-frame-tv-tizen).

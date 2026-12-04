@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.4
+
+- Frame Art Mode opens `samsungtvws` with keywords only (`token`, `port` 8002, `name`, `timeout`). A positional port collided with `token` on samsungtvws 3.0, so every upload failed.
+- With Frame Art Mode on and the Lyrics switch off, starting Cast on a Samsung TV uploads the cover and does not launch the Tizen app first. Turning lyrics back on still opens the app. The Cast switch stays on.
+- Leaving the Tizen app sends `KEY_HOME` with `remote.send_command` on the Samsung remote entity from the device registry. If that remote is missing, the key is skipped.
+
 ## 0.9.3
 
 - Artwork cache writes are scheduled back on the Home Assistant event loop. A flush that starts from a worker thread no longer raises a thread-safety error or leaves an un-awaited coroutine.
