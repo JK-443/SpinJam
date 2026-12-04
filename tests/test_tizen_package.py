@@ -69,7 +69,7 @@ def test_wgt_matches_source_and_stays_out_of_the_integration() -> None:
     assert "http://developer.samsung.com/privilege/productinfo" in manifest
     assert "http://tizen.org/privilege/power" in manifest
     assert "allow-navigation" in manifest
-    assert 'version="0.9.4"' in manifest
+    assert 'version="0.9.5"' in manifest
     assert 'id="display-name"' in page
     assert "registrationDisplayName" in logic
     assert "spinjam.displayName" in script

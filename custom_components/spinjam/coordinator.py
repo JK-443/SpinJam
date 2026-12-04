@@ -43,7 +43,17 @@ from .display_catalog import (
     update_display_name_map,
 )
 from .artwork import ArtworkResolver
-from .frame_art import async_fetch_artwork, async_push_cover, async_set_artmode
+from .frame_art import (
+    async_fetch_artwork,
+    async_push_cover,
+    async_set_artmode,
+    begin_frame_art,
+    clear_frame_art_error,
+    end_frame_art,
+    frame_art_backoff_seconds,
+    frame_art_blocked,
+    take_frame_art_error,
+)
 from .tizen_display import async_exit_tizen_app, async_launch_tizen_app
 from .const import (
     ARTWORK_DISK_CACHE_DIR,
@@ -257,8 +267,15 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
         self._awaiting_mpua_after_track: datetime | None = None
         self._frame_art_task: asyncio.Task[Any] | None = None
         self._frame_art_content_id: str | None = None
+        # Content ids uploaded this session. The next success deletes the older ones.
+        self._frame_art_uploaded_ids: list[str] = []
         self._frame_art_url: str | None = None
         self._frame_art_active = False
+        self._frame_art_failures = 0
+        self._frame_art_retry_at: float | None = None
+        self._frame_art_attempt_url: str | None = None
+        self._frame_art_missing_logged = False
+        self._frame_art_reserved: str | None = None
         self._pending_art_url: str | None = None
 
     def _client(self) -> LrcLibClient:
@@ -1676,35 +1693,122 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
             return str(active.art_url)
         return None
 
+    def _frame_art_backoff_blocking(self, artwork_url: str | None) -> bool:
+        """True while this artwork URL is waiting out a failed upload.
+
+        A different URL is a track change: the streak and the timer reset so
+        the new cover is sent immediately.
+        """
+        if not artwork_url or artwork_url != self._frame_art_attempt_url:
+            if (
+                self._frame_art_attempt_url is not None
+                and artwork_url != self._frame_art_attempt_url
+            ):
+                self._frame_art_failures = 0
+                self._frame_art_retry_at = None
+                self._frame_art_attempt_url = None
+            return False
+        retry_at = self._frame_art_retry_at
+        if retry_at is None:
+            return False
+        return time.monotonic() < retry_at
+
+    def _frame_art_record_failure(
+        self,
+        url: str | None,
+        message: str | None = None,
+        *,
+        exc_info: bool = False,
+    ) -> None:
+        """Count a miss, arm the backoff, and warn once per streak."""
+        self._frame_art_failures += 1
+        delay = frame_art_backoff_seconds(self._frame_art_failures)
+        self._frame_art_retry_at = time.monotonic() + delay
+        if url:
+            self._frame_art_attempt_url = url
+        detail = message or "Frame Art Mode upload failed"
+        if self._frame_art_failures == 1:
+            _LOGGER.warning(
+                "%s — next try in %s seconds",
+                detail,
+                int(delay),
+                exc_info=exc_info,
+            )
+        else:
+            _LOGGER.debug(
+                "Frame Art Mode still failing (attempt %s) — next try in %s seconds",
+                self._frame_art_failures,
+                int(delay),
+                exc_info=exc_info,
+            )
+
+    def _frame_art_record_success(self, url: str, content_id: str) -> None:
+        self._frame_art_failures = 0
+        self._frame_art_retry_at = None
+        self._frame_art_attempt_url = None
+        self._frame_art_content_id = content_id
+        self._frame_art_url = url
+        self._frame_art_active = True
+        if content_id not in self._frame_art_uploaded_ids:
+            self._frame_art_uploaded_ids.append(content_id)
+
     def _maybe_schedule_frame_art(
         self, artwork_url: str | None, *, force: bool = False
     ) -> None:
-        """Queue an Art Mode update when the option is on and a Frame session is up."""
+        """Queue an Art Mode update when the option is on and a Frame session is up.
+
+        One upload runs at a time. Cancelling the task would leave the worker
+        thread inside ``art.upload``, so a busy TV is not scheduled again.
+        The same artwork URL is not retried on every refresh; failures wait
+        15s, 30s, 60s, and so on, up to five minutes.
+        """
         if not self.frame_art_mode or not self._cast_active or not self._cast_display:
             return
-        if display_platform(self.hass, self._cast_display) != "samsungtv":
+        display = self._cast_display
+        if display_platform(self.hass, display) != "samsungtv":
             return
-        if not force:
-            needs_upload = (
-                not self.lyrics_enabled
-                and bool(artwork_url)
-                and (not self._frame_art_active or artwork_url != self._frame_art_url)
+        if frame_art_blocked(display):
+            return
+        task = self._frame_art_task
+        if task is not None and not task.done():
+            return
+
+        needs_leave = self.lyrics_enabled and self._frame_art_active
+        needs_upload = (
+            not self.lyrics_enabled
+            and bool(artwork_url)
+            and (
+                force
+                or not self._frame_art_active
+                or artwork_url != self._frame_art_url
             )
-            needs_leave = self.lyrics_enabled and self._frame_art_active
-            if not needs_upload and not needs_leave:
-                return
-        self._pending_art_url = artwork_url
-        previous = self._frame_art_task
-        if previous is not None and not previous.done():
-            previous.cancel()
-        self._frame_art_task = self._async_spawn(
-            self._async_sync_frame_art(), f"{DOMAIN}_frame_art"
         )
+        if not needs_upload and not needs_leave:
+            return
+        if (
+            needs_upload
+            and not needs_leave
+            and self._frame_art_backoff_blocking(artwork_url)
+        ):
+            return
+        if not begin_frame_art(display):
+            return
+        self._frame_art_reserved = display
+        self._pending_art_url = artwork_url
+        try:
+            self._frame_art_task = self._async_spawn(
+                self._async_sync_frame_art(), f"{DOMAIN}_frame_art"
+            )
+        except Exception:
+            end_frame_art(display)
+            if self._frame_art_reserved == display:
+                self._frame_art_reserved = None
+            raise
 
     async def _async_sync_frame_art(self) -> None:
         """Upload the current cover, or leave Art Mode when lyrics come back."""
+        display = self._frame_art_reserved or self._cast_display
         try:
-            display = self._cast_display
             if not self.frame_art_mode or not display or not self._cast_active:
                 return
             if display_platform(self.hass, display) != "samsungtv":
@@ -1722,31 +1826,65 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
             if self._frame_art_active and url == self._frame_art_url:
                 return
             if not url:
-                _LOGGER.warning(
-                    "Frame Art Mode skipped: no album art for the current track"
-                )
+                if not self._frame_art_missing_logged:
+                    self._frame_art_missing_logged = True
+                    _LOGGER.warning(
+                        "Frame Art Mode skipped: no album art for the current track"
+                    )
                 return
-            fetched = await async_fetch_artwork(self.hass, url)
+            self._frame_art_missing_logged = False
+            # The art helper logs at debug. This task warns once per streak.
+            clear_frame_art_error()
+            fetched = await async_fetch_artwork(self.hass, url, warn=False)
             if fetched is None:
+                self._frame_art_record_failure(url, take_frame_art_error())
+                return
+            # Lyrics may have been switched on while the JPEG was encoding.
+            if self.lyrics_enabled:
+                if self._frame_art_active:
+                    await async_set_artmode(self.hass, display, False)
+                    self._frame_art_active = False
+                    self._frame_art_url = None
+                if self.tizen_app_id:
+                    await async_launch_tizen_app(self.hass, display, self.tizen_app_id)
                 return
             image, file_type = fetched
+            clear_frame_art_error()
             content_id = await async_push_cover(
                 self.hass,
                 display,
                 image,
                 file_type,
-                self._frame_art_content_id,
+                self._frame_art_uploaded_ids,
+                warn=False,
             )
-            if not content_id:
+            if self.lyrics_enabled:
+                if content_id:
+                    self._frame_art_record_success(url, content_id)
+                else:
+                    self._frame_art_record_failure(url, take_frame_art_error())
+                await async_set_artmode(self.hass, display, False)
+                self._frame_art_active = False
+                self._frame_art_url = None
+                if self.tizen_app_id:
+                    await async_launch_tizen_app(self.hass, display, self.tizen_app_id)
                 return
-            self._frame_art_content_id = content_id
-            self._frame_art_url = url
-            self._frame_art_active = True
+            if not content_id:
+                self._frame_art_record_failure(url, take_frame_art_error())
+                return
+            self._frame_art_record_success(url, content_id)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 — art mode must not break now-playing
-            _LOGGER.warning("Frame Art Mode sync failed", exc_info=True)
+            self._frame_art_record_failure(
+                self._pending_art_url,
+                "Frame Art Mode sync failed",
+                exc_info=True,
+            )
         finally:
+            end_frame_art(display)
+            if self._frame_art_reserved == display:
+                self._frame_art_reserved = None
             if self._frame_art_task is asyncio.current_task():
                 self._frame_art_task = None
 

@@ -67,8 +67,11 @@ CAST_LAUNCH_GRACE_SEC = 20.0
 # Bound every blocking TV service call. A Samsung websocket that never
 # answers must not sit in Home Assistant's startup task list.
 TV_SERVICE_TIMEOUT_SEC = 15.0
-FRAME_ART_TIMEOUT_SEC = 20.0
-FRAME_ART_SOCKET_TIMEOUT_SEC = 10.0
+# The socket timeout has to stay under the asyncio wait. samsungtvws reads
+# the art websocket on a worker thread; abandoning that wait does not stop
+# the upload already in flight.
+FRAME_ART_SOCKET_TIMEOUT_SEC = 40.0
+FRAME_ART_TIMEOUT_SEC = 45.0
 
 ATTR_LYRIC_CURRENT = "lyric_current"
 ATTR_LYRIC_NEXT = "lyric_next"

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.5
+
+- Frame Art Mode fits the cover onto a 3840x2160 baseline JPEG before upload. Alpha is flattened, a blurred and darkened copy fills the screen, and the cover sits centered at full height. The matte and the portrait matte are both none. The same artwork URL is not encoded again.
+- A failed upload is not started again on every refresh. One upload runs at a time. Retries wait 15 seconds, then 30, 60, and so on, up to 5 minutes. That wait resets when an upload succeeds or the track changes. The first failure in a streak is logged, and later tries stay quiet. The art socket timeout is 40 seconds.
+- After a new cover is accepted, the previous SpinJam upload is deleted when the installed library provides `delete` or `delete_list`.
+
 ## 0.9.4
 
 - Frame Art Mode opens `samsungtvws` with keywords only (`token`, `port` 8002, `name`, `timeout`). A positional port collided with `token` on samsungtvws 3.0, so every upload failed.
