@@ -264,8 +264,13 @@ def test_push_cover_uses_the_host_and_token_it_was_given() -> None:
     assert client.port == 8002
     assert client.name == "SpinJam"
     assert client.timeout == FRAME_ART_SOCKET_TIMEOUT_SEC
-    assert client.art_api.uploaded is not None
-    assert client.art_api.uploaded[1:3] == ("JPEG", "none")
+    assert client.art_api.uploaded == (
+        b"\xff\xd8\xff\x00",
+        "JPEG",
+        "none",
+        "none",
+        None,
+    )
     assert client.art_api.selected == ("MY-1", None, True)
     assert client.art_api.deleted == "MY-0"
     assert client.art_api.mode is True
