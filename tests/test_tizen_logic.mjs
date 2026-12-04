@@ -224,6 +224,9 @@ test("display heartbeat uses a stable id and a friendly name", () => {
   assert.equal(L.newDeviceId("abc_12"), "spinjam-abc12");
   assert.equal(L.displayFriendlyName("Example Model"), "Example Model");
   assert.equal(L.displayFriendlyName("  "), "SpinJam TV");
+  assert.equal(L.registrationDisplayName("Kitchen TV", "Example Model"), "Kitchen TV");
+  assert.equal(L.registrationDisplayName("  ", "Example Model"), "Example Model");
+  assert.equal(L.registrationDisplayName("", ""), "SpinJam TV");
   const message = L.registerDisplayMessage("duid-1", "Example Model", "");
   assert.equal(message.type, "call_service");
   assert.equal(message.domain, "spinjam");

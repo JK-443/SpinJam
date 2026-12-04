@@ -31,7 +31,15 @@
     "step": {
       "init": {
         "title": "SpinJam options",
-        "description": "Update sources, displays, lyric timing, and display options. Defaults: dashboard_path=spinjam-tv, view_path=now. The Display select lists Cast media players and TVs running the SpinJam app on its own. Displays saved here are extras. Call spinjam.create_dashboard to create or refresh the Cast dashboard; startup does not write it (see docs/TV_CAST.md). Fallback lyrics providers run in list order after LRCLIB. QQ Music is an unofficial endpoint, for personal use.",
+        "description": "Change SpinJam settings, or give a display a name that stays on that screen.",
+        "menu_options": {
+          "settings": "SpinJam options",
+          "rename_displays": "Rename displays"
+        }
+      },
+      "settings": {
+        "title": "SpinJam options",
+        "description": "Update sources, displays, lyric timing, and display options. Defaults: dashboard_path=spinjam-tv, view_path=now. The Display select lists Cast media players and TVs running the SpinJam app on its own. Displays saved here are extras. Names are changed under Rename displays. Call spinjam.create_dashboard to create or refresh the Cast dashboard; startup does not write it (see docs/TV_CAST.md). Fallback lyrics providers run in list order after LRCLIB. QQ Music is an unofficial endpoint, for personal use.",
         "data": {
           "name": "Name",
           "source_players": "Source media players",
@@ -63,6 +71,10 @@
           "tizen_app_id": "Installed app id from your TV certificate, such as AbCdEfGhIj.Display. Required to launch the SpinJam app. Leave blank if you only use Cast.",
           "frame_art_mode": "Off by default. On a Samsung Frame, upload the current cover to Art Mode while lyrics are off. Needs samsungtvws or samsungframetv, and the token already stored by the Samsung TV integration."
         }
+      },
+      "rename_displays": {
+        "title": "Rename displays",
+        "description": "Set a custom name for each display. Each field is a device id or a media_player entity id, and that id is what the Display select keeps selected. Leave a name empty to clear it. A name set here is used before the media player name and the name sent by the app.\n\n{displays}"
       }
     },
     "error": {
@@ -118,6 +130,28 @@
         }
       }
     },
+    "set_display_name": {
+      "name": "Set display name",
+      "description": "Set the name shown for a display. Pass a device id or a media_player entity id. An empty name clears the custom name. The Display select stays on the same screen.",
+      "fields": {
+        "display": {
+          "name": "Display id",
+          "description": "Stable device id from the SpinJam app, or a media_player entity id such as media_player.example_tv."
+        },
+        "device_id": {
+          "name": "Device id",
+          "description": "Stable device id from the SpinJam app. Same as display when you are not using an entity id."
+        },
+        "entity_id": {
+          "name": "Entity",
+          "description": "Media player entity for this screen, when you are not passing the device id."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Custom name, such as Kitchen TV. Leave empty to clear the custom name."
+        }
+      }
+    },
     "create_dashboard": {
       "name": "Create SpinJam dashboard",
       "description": "Create the Lovelace Cast dashboard, or refresh one that already exists. This is the only dashboard write; startup never creates or rewrites it. Adds Cast, Display, Source, and Lyrics tiles and removes the retired tracking tile without duplicating cards or editing cards you added.",
@@ -145,7 +179,7 @@
     "select": {
       "display": {
         "name": "Display",
-        "description": "Cast media players, TVs running the SpinJam app, and displays saved in options."
+        "description": "Cast media players, TVs running the SpinJam app, and displays saved in options. A custom name is shown when one is set."
       },
       "source": {
         "name": "Source"

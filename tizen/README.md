@@ -8,7 +8,7 @@ Nothing in the app is tied to a particular TV, address, or entity id. On each co
 
 ## What the app does
 
-- First launch shows a settings screen. Enter the Home Assistant base address (`http://host:8123`) and a long-lived access token. **Save and connect** stores both in `localStorage`.
+- First launch shows a settings screen. Enter the Home Assistant base address (`http://host:8123`) and a long-lived access token. **Display name** is optional (for example `Kitchen TV`). **Save and connect** stores the address, the token, and the display name in `localStorage` under separate keys. An update does not clear the address or the token.
 - Later launches connect to `/api/websocket` with that token and open the now-playing screen.
 - The app subscribes to state changes for the SpinJam now-playing media player, the lyrics switch, and the lyric-delay number. Those are chosen by translation key (`now_playing`, `lyrics`, `lyric_offset`), not by a fixed entity id.
 - **Lyrics on:** album art on the left, synced scrolling lyrics on the right, current line highlighted. The lyric delay (positive = later) is applied on the TV, and the playhead keeps moving between websocket updates.
@@ -17,7 +17,7 @@ Nothing in the app is tied to a particular TV, address, or entity id. On each co
 - **Back** on that waiting screen returns to settings. A **long press of Back** opens settings while music is playing. **Exit** closes the app.
 - The screensaver is turned off with `webapis.appcommon.setScreenSaver`, and `tizen.power` asks the screen and CPU to stay awake. Both are applied again every 30 seconds.
 - If the websocket closes, the network drops, or Home Assistant does not answer, the app shows a reconnecting message and tries again with a short backoff. It tries again when the network returns. A rejected token opens settings instead of retrying.
-- On connect, and about every 60 seconds after that, the app calls `spinjam.register_display` with a stable device id (the TV DUID when the product API provides one, otherwise an id stored on the TV) and a friendly name (the TV model, or "SpinJam TV"). When the entity registry contains exactly one Samsung TV media player, that entity id is included. The token's user must be allowed to call that service. It does not need to be an administrator.
+- On connect, and about every 60 seconds after that, the app calls `spinjam.register_display` with a stable device id (the TV DUID when the product API provides one, otherwise an id stored on the TV) and a friendly name. That name is the optional display name from settings when one is set, otherwise the TV model, or "SpinJam TV". A name set in Home Assistant still wins. When the entity registry contains exactly one Samsung TV media player, that entity id is included. The token's user must be allowed to call that service. It does not need to be an administrator.
 
 Album art uses `artwork_hd` when SpinJam has one, otherwise `entity_picture`. Relative picture paths (including `/api/media_player_proxy/...`) are loaded from the Home Assistant address you entered. The access token is sent only to that address.
 
@@ -77,7 +77,7 @@ Open **SpinJam** from the TV's app list.
 
 1. In Home Assistant, create a user that is **not** an administrator. The user only needs to read the SpinJam entities (now playing, the lyrics switch, and the lyric delay).
 2. Sign in as that user and create a **long-lived access token** (profile → security → long-lived access tokens).
-3. On the TV, enter the Home Assistant base address, such as `http://host:8123`, and paste the token. **Save and connect.**
+3. On the TV, enter the Home Assistant base address, such as `http://host:8123`, and paste the token. **Display name** is optional. **Save and connect.**
 
 Trusted networks are no longer required. Do not put the token in a URL. The TV stores it in `localStorage` and sends it only on the websocket, and on artwork requests to that same Home Assistant address.
 

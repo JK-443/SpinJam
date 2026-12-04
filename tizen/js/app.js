@@ -3,6 +3,7 @@
 
   var URL_KEY = "spinjam.baseUrl";
   var TOKEN_KEY = "spinjam.accessToken";
+  var NAME_KEY = "spinjam.displayName";
   var BACK_KEYS = { 10009: true, 461: true };
   var HOLD_MS = 700;
   var L = window.SpinJamLogic;
@@ -12,6 +13,7 @@
   var formEl = document.getElementById("settings-form");
   var urlInput = document.getElementById("ha-base-url");
   var tokenInput = document.getElementById("ha-token");
+  var nameInput = document.getElementById("display-name");
   var errorEl = document.getElementById("settings-error");
   var openEl = document.getElementById("open");
   var bannerEl = document.getElementById("banner");
@@ -48,6 +50,7 @@
 
   var baseUrl = "";
   var token = "";
+  var displayName = "";
   var showingPlayer = false;
   var socket = null;
   var closing = false;
@@ -195,7 +198,7 @@
     if (!authed || !socket || socket.readyState !== 1) return;
     sendCmd(L.registerDisplayMessage(
       ensureDeviceId(),
-      readProduct("getModel"),
+      L.registrationDisplayName(displayName, readProduct("getModel")),
       L.linkedSamsungPlayer(lastRegistry)
     ));
   }
@@ -756,6 +759,7 @@
     settingsEl.hidden = false;
     urlInput.value = baseUrl;
     tokenInput.value = token;
+    if (nameInput) nameInput.value = displayName;
     openEl.hidden = !(baseUrl && token);
     errorEl.textContent = message || "";
     window.setTimeout(function () { urlInput.focus(); }, 0);
@@ -779,6 +783,7 @@
     if (event) event.preventDefault();
     var nextUrl = L.normalizeBaseUrl(urlInput.value);
     var nextToken = String(tokenInput.value || "").replace(/^\s+|\s+$/g, "");
+    var nextName = nameInput ? String(nameInput.value || "").replace(/^\s+|\s+$/g, "") : displayName;
     if (!nextUrl) {
       errorEl.textContent = "Enter the Home Assistant address, including http:// or https://.";
       urlInput.focus();
@@ -789,18 +794,21 @@
       tokenInput.focus();
       return;
     }
-    if (!writeStored(URL_KEY, nextUrl) || !writeStored(TOKEN_KEY, nextToken)) {
+    if (!writeStored(URL_KEY, nextUrl) || !writeStored(TOKEN_KEY, nextToken) || !writeStored(NAME_KEY, nextName)) {
       errorEl.textContent = "This TV could not store the address.";
       return;
     }
     var changed = nextUrl !== baseUrl || nextToken !== token;
+    var nameChanged = nextName !== displayName;
     baseUrl = nextUrl;
     token = nextToken;
+    displayName = nextName;
     authRejected = false;
     errorEl.textContent = "";
     if (changed) resetSessionState();
     showPlayer();
-    connect();
+    if (changed || !socket || socket.readyState !== 1) connect();
+    else if (nameChanged) sendDisplayHeartbeat();
   }
 
   function onBackShort() {
@@ -861,6 +869,7 @@
     if (baseUrl && token && navigator.onLine === false) scheduleReconnect("The network dropped");
   }, 15000);
 
+  displayName = String(readStored(NAME_KEY) || "").replace(/^\s+|\s+$/g, "");
   baseUrl = L.normalizeBaseUrl(readStored(URL_KEY));
   token = String(readStored(TOKEN_KEY) || "").replace(/^\s+|\s+$/g, "");
   if (baseUrl && token) {

@@ -131,9 +131,17 @@ class SpinJamDisplaySelect(CoordinatorEntity[SpinJamCoordinator], RestoreEntity,
             self._remembered[cand.target] = cand
         return rows
 
+    def _assemble(self, rows: list[DisplayCandidate], **kwargs: Any) -> tuple[list[DisplayOption], dict[str, float]]:
+        """Build options, applying a stored name without changing the target id."""
+        return assemble_display_options(
+            rows,
+            name_overrides=self.coordinator.display_name_overrides(),
+            **kwargs,
+        )
+
     def _rebuild_maps(self) -> None:
         now = self._now()
-        options, self._offline_since = assemble_display_options(
+        options, self._offline_since = self._assemble(
             self._candidates(now),
             current_target=self.coordinator.selected_display,
             now=now,
@@ -159,7 +167,7 @@ class SpinJamDisplaySelect(CoordinatorEntity[SpinJamCoordinator], RestoreEntity,
         if text in self.known_targets():
             return text
         now = self._now()
-        full, _clock = assemble_display_options(
+        full, _clock = self._assemble(
             collect_candidates(
                 self.hass,
                 self.coordinator.displays,
@@ -349,12 +357,19 @@ class SpinJamDisplaySelect(CoordinatorEntity[SpinJamCoordinator], RestoreEntity,
 
     @callback
     def refresh_options(self, *, write: bool = True) -> None:
-        """Rebuild the option list and keep the current target when it is still valid."""
+        """Rebuild labels and keep the current display by id.
+
+        A rename changes the option text. The stored target (entity id or
+        ``tizen:`` id) is what stays selected. The previous label is used only
+        when that id is no longer in the list.
+        """
         previous_entity = self.coordinator.selected_display
-        if self._attr_current_option:
-            previous_entity = self.resolve_target(self._attr_current_option) or previous_entity
+        previous_label = self._attr_current_option
         self._rebuild_maps()
-        self._apply_current(previous_entity, self._attr_current_option)
+        if previous_entity and previous_entity in self._label_by_entity:
+            self._apply_current(previous_entity, None)
+        else:
+            self._apply_current(None, previous_label)
         self._watch_display_states()
         self._schedule_grace_timer()
         if write and self.hass is not None:

@@ -60,7 +60,7 @@ Copy `custom_components/spinjam` into your HA `config/custom_components/spinjam`
 
 ### Samsung Frame TV, without Cast
 
-Install the Tizen app from [`tizen/`](tizen/README.md) (developer mode, your own certificate, then the `.wgt`). It is not copied in by HACS. The app draws now-playing itself; it does not load a Lovelace dashboard. On first launch the TV asks for the Home Assistant base address and a long-lived access token for a non-admin user. Trusted networks are no longer required. When the app connects it calls `spinjam.register_display` (and again about once a minute) so the Display select lists that TV. Set the **Tizen application id** from your certificate (for example `AbCdEfGhIj.Display`). If the Samsung TV integration has exactly one media player, the app links that entity and the Cast switch launches it. Otherwise pick the TV under Displays.
+Install the Tizen app from [`tizen/`](tizen/README.md) (developer mode, your own certificate, then the `.wgt`). It is not copied in by HACS. The app draws now-playing itself; it does not load a Lovelace dashboard. On first launch the TV asks for the Home Assistant base address and a long-lived access token for a non-admin user. Trusted networks are no longer required. When the app connects it calls `spinjam.register_display` (and again about once a minute) so the Display select lists that TV. The settings screen can send an optional display name; leave it blank to send the TV model. Set the **Tizen application id** from your certificate (for example `AbCdEfGhIj.Display`). If the Samsung TV integration has exactly one media player, the app links that entity and the Cast switch launches it. Otherwise pick the TV under Displays. A name set in Home Assistant (options → **Rename displays**, or `spinjam.set_display_name`) is shown instead of the name the app sends. Upgrading the app does not clear the address or token stored on the TV.
 
 **Frame Art Mode** (default off) can push the album cover when lyrics are off if `samsungtvws` or `samsungframetv` is installed next to Home Assistant. Limits: [`docs/TV_CAST.md`](docs/TV_CAST.md#samsung-frame-tv-tizen).
 
@@ -69,7 +69,7 @@ Install the Tizen app from [`tizen/`](tizen/README.md) (developer mode, your own
 | Entity | Role |
 | --- | --- |
 | `switch.spinjam_cast` | **On/off.** On = wake + show the dashboard (Cast or the Samsung Tizen app) + tracking (`spinjam.start`); off = quit Cast or send Home on a Samsung TV, tracking off, clear now-playing (`spinjam.stop`). Tracking is derived from this switch. It starts **off** after every Home Assistant restart and does not resume a previous session. The old `switch.spinjam_tracking` entity is removed on upgrade. |
-| `select.spinjam_display` | Which screen to use. Options are filled from Cast `media_player` entities, from TVs running the SpinJam app, and from any displays saved in options. Names come from the entity registry or the app. A short dropout keeps the current choice for 5 minutes. Automations can pass that name or the entity id. |
+| `select.spinjam_display` | Which screen to use. Options are filled from Cast `media_player` entities, from TVs running the SpinJam app, and from any displays saved in options. A custom name from options wins. Otherwise a linked player uses its entity registry name, then its friendly name, then the name the app sent. The selection is the entity id, so a rename does not move it. A short dropout keeps the current choice for 5 minutes. Automations can pass the name or the entity id. |
 | `select.spinjam_source` | **Source.** `Automatic` (default) ranks configured players (playing over paused, sticky within a track). Any other option follows only that player, including the vinyl player when one is configured. Restored across restarts. |
 | `switch.spinjam_lyrics` | On (default) fetches/shows the two-panel lyrics layout. Off switches live to one full-width stage (blurred cover, centred art, title, artist, album, slim progress) and sets `lyrics_status` to `disabled`. No Cast restart. |
 
@@ -88,7 +88,16 @@ Options: **Built-in display launch** (default on) — when off, start/stop and t
 1. Play a track on any configured Music Assistant or Sonos player.  
 2. Open Developer Tools → States → `media_player.spinjam_now_playing`.  
 3. Confirm artist/title/album/art; with lyrics enabled, check `lyric_current` / `lyric_next` / `lyric_lines`.  
-4. Services: `spinjam.identify`, `spinjam.set_sync_offset`, `spinjam.select_album`, `spinjam.clear_lock`, `spinjam.start`, `spinjam.stop`.
+4. Services: `spinjam.identify`, `spinjam.set_sync_offset`, `spinjam.select_album`, `spinjam.clear_lock`, `spinjam.start`, `spinjam.stop`, `spinjam.set_display_name`.
+
+`spinjam.set_display_name` stores a custom label. `display` is a device id or a media_player entity id (`entity_id` / `device_id` are accepted as well). `name` is the label, for example `Kitchen TV`. An empty `name` clears it.
+
+```yaml
+service: spinjam.set_display_name
+data:
+  display: media_player.example_tv
+  name: "Kitchen TV"
+```
 5. Device page order: Cast, Display, Source, Lyrics, Now Playing. Configuration: Lyric offset (`number.spinjam_lyric_offset`).
 6. Attributes include `displays`, `selected_display`, `selected_source` (`Automatic` or a `media_player` entity id), `active_source`, `lyric_offset_ms`, `lyrics_duration`, `lyrics_duration_delta`, `lyric_lines` (optional `words`, each `{t, text}` plus `end` when the provider sent one), `lyrics_status`, `lyrics_source`, `tracking_enabled`, `cast_active`, `artwork_hd`, `artwork_source`, `artwork_next`, `lyrics_enabled`.
 

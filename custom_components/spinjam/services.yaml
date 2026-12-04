@@ -98,6 +98,42 @@ register_display:
         entity:
           domain: media_player
 
+set_display_name:
+  name: Set display name
+  description: >
+    Set the name shown for a display on the Display select. Pass the app
+    device id, or a media_player entity id. An empty name clears the custom
+    name. The selection stays on the same display, and an automation that
+    passes the entity id keeps working.
+  fields:
+    display:
+      name: Display id
+      description: >
+        Stable device id from the SpinJam app, or a media_player entity id
+        such as media_player.example_tv.
+      required: false
+      selector:
+        text:
+    device_id:
+      name: Device id
+      description: Stable device id from the SpinJam app.
+      required: false
+      selector:
+        text:
+    entity_id:
+      name: Entity
+      description: Media player entity for this screen.
+      required: false
+      selector:
+        entity:
+          domain: media_player
+    name:
+      name: Name
+      description: Custom name, such as Kitchen TV. Leave empty to clear.
+      required: false
+      selector:
+        text:
+
 create_dashboard:
   name: Create or refresh SpinJam dashboard
   description: >

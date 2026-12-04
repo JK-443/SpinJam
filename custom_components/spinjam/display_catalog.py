@@ -7,8 +7,9 @@ per entity. Nothing here walks every state in Home Assistant.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping
 
 from .const import DISPLAY_HEARTBEAT_TTL_SEC, DISPLAY_OFFLINE_GRACE_SEC
 from .source import _fallback_source_label, build_display_choices
@@ -20,6 +21,10 @@ TIZEN_TARGET_PREFIX = "tizen:"
 OFFLINE_MARK = " (offline)"
 MEDIA_PLAYER_DOMAIN = "media_player"
 _UNAVAILABLE_STATES = frozenset({"unavailable", "unknown"})
+# App-reported name used when a native screen has no linked player and no override.
+NATIVE_DISPLAY_FALLBACK = "SpinJam TV"
+
+DescribeEntity = Callable[[str], tuple[str | None, str | None]]
 
 
 def is_native_display_target(target: str | None) -> bool:
@@ -66,6 +71,54 @@ def parse_display_announcement(data: Mapping[str, Any] | None) -> tuple[str, str
     media = _clean_text(raw_media) if raw_media else ""
     media_player = media if looks_like_entity_id(media) else None
     return device_id, name, media_player
+
+
+def normalize_display_name_map(raw: object) -> dict[str, str]:
+    """Drop blank keys and names. Keys are device ids or entity ids."""
+    if not isinstance(raw, Mapping):
+        return {}
+    cleaned: dict[str, str] = {}
+    for key, value in raw.items():
+        name_key = _clean_text(key)
+        name_value = _clean_text(value)
+        if name_key and name_value:
+            cleaned[name_key] = name_value
+    return cleaned
+
+
+def update_display_name_map(
+    current: object,
+    primary: str,
+    name: object,
+    clear_keys: Sequence[str] = (),
+) -> dict[str, str]:
+    """Set ``primary`` to ``name``, or remove it and ``clear_keys`` when name is empty."""
+    updated = normalize_display_name_map(current)
+    for key in clear_keys:
+        cleaned = _clean_text(key)
+        if cleaned:
+            updated.pop(cleaned, None)
+    primary_key = _clean_text(primary)
+    if primary_key:
+        updated.pop(primary_key, None)
+    cleaned_name = _clean_text(name)
+    if primary_key and cleaned_name:
+        updated[primary_key] = cleaned_name
+    return updated
+
+
+def lookup_display_name(overrides: Mapping[str, str] | None, *keys: str | None) -> str | None:
+    """First non-empty override among ``keys`` (device id, then entity id)."""
+    if not overrides:
+        return None
+    for key in keys:
+        text = _clean_text(key)
+        if not text:
+            continue
+        value = _clean_text(overrides.get(text))
+        if value:
+            return value
+    return None
 
 
 @dataclass(frozen=True)
@@ -152,6 +205,8 @@ class DisplayCandidate:
     available: bool | None = None
     source: str = "configured"  # cast, tizen, configured
     extra_aliases: tuple[str, ...] = ()
+    # Stable id from the native app, when this row came from a heartbeat.
+    device_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -180,6 +235,7 @@ def _merge_pair(left: DisplayCandidate, right: DisplayCandidate) -> DisplayCandi
         available=available,
         source=source,
         extra_aliases=aliases,
+        device_id=left.device_id or right.device_id,
     )
 
 
@@ -235,6 +291,47 @@ def _option_aliases(cand: DisplayCandidate, label: str, plain: str) -> tuple[str
     return tuple(unique)
 
 
+def override_keys(cand: DisplayCandidate) -> tuple[str, ...]:
+    """Device id, ``tizen:`` id, and entity id, in lookup order."""
+    keys: list[str] = []
+
+    def add(value: str | None) -> None:
+        text = (value or "").strip()
+        if text and text not in keys:
+            keys.append(text)
+
+    if cand.device_id:
+        add(cand.device_id)
+        add(f"{TIZEN_TARGET_PREFIX}{cand.device_id}")
+    add(cand.target)
+    if is_native_display_target(cand.target):
+        add(cand.target[len(TIZEN_TARGET_PREFIX) :])
+    return tuple(keys)
+
+
+def apply_name_overrides(
+    candidates: Sequence[DisplayCandidate],
+    overrides: Mapping[str, str] | None,
+) -> list[DisplayCandidate]:
+    """User names replace the resolved name. The previous name stays an alias."""
+    normalized = normalize_display_name_map(overrides)
+    if not normalized:
+        return list(candidates)
+    updated: list[DisplayCandidate] = []
+    for cand in candidates:
+        custom = lookup_display_name(normalized, *override_keys(cand))
+        if not custom or custom == cand.name:
+            updated.append(cand)
+            continue
+        aliases = [alias for alias in cand.extra_aliases if alias and alias != custom]
+        if cand.name and cand.name != custom and cand.name not in aliases:
+            aliases.append(cand.name)
+        updated.append(
+            replace(cand, name=custom, extra_aliases=tuple(aliases))
+        )
+    return updated
+
+
 def assemble_display_options(
     candidates: Sequence[DisplayCandidate],
     *,
@@ -243,14 +340,16 @@ def assemble_display_options(
     offline_since: Mapping[str, float],
     grace_seconds: float = DISPLAY_OFFLINE_GRACE_SEC,
     include_unavailable: bool = False,
+    name_overrides: Mapping[str, str] | None = None,
 ) -> tuple[list[DisplayOption], dict[str, float]]:
     """Friendly options, hiding unavailable auto displays outside the grace window.
 
     The returned clock maps a target to the monotonic time it became unavailable.
     The current selection stays through ``grace_seconds`` so a brief dropout does
-    not jump the select to another display.
+    not jump the select to another display. ``name_overrides`` wins over the
+    entity name and the name the app reported. Matching still uses the target id.
     """
-    merged = merge_candidates(candidates)
+    merged = apply_name_overrides(merge_candidates(candidates), name_overrides)
     updated = dict(offline_since)
     present = {cand.target for cand in merged}
     for cand in merged:
@@ -449,8 +548,14 @@ def heartbeat_candidates(
     *,
     now: float,
     current_target: str | None,
+    describe: DescribeEntity | None = None,
 ) -> list[DisplayCandidate]:
-    """Fresh app heartbeats, plus the current one while it is inside grace."""
+    """Fresh app heartbeats, plus the current one while it is inside grace.
+
+    The label prefers the linked media player's registry or friendly name.
+    The name the app sent (often the TV model) is used only when that entity
+    has no name. A custom override is applied later and still wins.
+    """
     rows: list[DisplayCandidate] = []
     horizon = DISPLAY_HEARTBEAT_TTL_SEC + DISPLAY_OFFLINE_GRACE_SEC
     for beat in heartbeats:
@@ -459,15 +564,27 @@ def heartbeat_candidates(
         target = beat.target()
         if not fresh and not (target == current_target and age < horizon):
             continue
-        name = beat.name.strip() or "SpinJam TV"
+        reported = beat.name.strip()
+        linked_name: str | None = None
+        area: str | None = None
+        if beat.media_player and describe is not None:
+            linked_name, area = describe(beat.media_player)
+            linked_name = (linked_name or "").strip() or None
+        name = linked_name or reported or NATIVE_DISPLAY_FALLBACK
+        aliases: list[str] = [beat.device_id]
+        if reported and reported != name:
+            aliases.append(reported)
+        elif beat.name and beat.name != name and beat.name not in aliases:
+            aliases.append(beat.name)
         rows.append(
             DisplayCandidate(
                 target=target,
                 name=name,
-                area=None,
+                area=area,
                 available=True if fresh else False,
                 source="tizen",
-                extra_aliases=(beat.device_id, beat.name) if beat.name else (beat.device_id,),
+                extra_aliases=tuple(dict.fromkeys(alias for alias in aliases if alias)),
+                device_id=beat.device_id,
             )
         )
     return rows
@@ -482,11 +599,77 @@ def collect_candidates(
     current_target: str | None,
 ) -> list[DisplayCandidate]:
     """Cast registry rows, then app heartbeats, then configured extras."""
+    describe: DescribeEntity | None = None
+    if hass is not None:
+
+        def describe(entity_id: str) -> tuple[str | None, str | None]:
+            return describe_entity(hass, entity_id)
+
     return [
         *cast_candidates(hass),
-        *heartbeat_candidates(heartbeats, now=now, current_target=current_target),
+        *heartbeat_candidates(
+            heartbeats,
+            now=now,
+            current_target=current_target,
+            describe=describe,
+        ),
         *configured_candidates(hass, configured),
     ]
+
+
+@dataclass(frozen=True)
+class DisplayRenameField:
+    """One text field on the Rename displays options step."""
+
+    key: str
+    summary: str
+    clear_keys: tuple[str, ...]
+
+
+def display_rename_fields(
+    candidates: Sequence[DisplayCandidate],
+    name_overrides: Mapping[str, str] | None = None,
+) -> list[DisplayRenameField]:
+    """One row per known display, keyed by device id when the app sent one.
+
+    Stored overrides for a screen that is not currently known stay listed so
+    they can be cleared. A ``tizen:`` key that belongs to a listed device is
+    not repeated.
+    """
+    named = apply_name_overrides(merge_candidates(candidates), name_overrides)
+    fields: list[DisplayRenameField] = []
+    seen: set[str] = set()
+    for cand in named:
+        key = (cand.device_id or cand.target or "").strip()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        clear = list(override_keys(cand))
+        if key not in clear:
+            clear.insert(0, key)
+        label = (cand.name or key).strip()
+        ident = ", ".join(dict.fromkeys(item for item in (key, cand.target) if item))
+        fields.append(
+            DisplayRenameField(
+                key=key,
+                summary=f"{label} — {ident}",
+                clear_keys=tuple(clear),
+            )
+        )
+    for key, value in normalize_display_name_map(name_overrides).items():
+        if key in seen or any(key in field.clear_keys for field in fields):
+            continue
+        seen.add(key)
+        fields.append(DisplayRenameField(key=key, summary=f"{value} — {key}", clear_keys=(key,)))
+    fields.sort(key=lambda field: field.key)
+    return fields
+
+
+def stored_display_override(
+    overrides: Mapping[str, str] | None, field: DisplayRenameField
+) -> str:
+    """Custom name already stored for this field, otherwise an empty string."""
+    return lookup_display_name(normalize_display_name_map(overrides), field.key, *field.clear_keys) or ""
 
 
 def known_target_ids(

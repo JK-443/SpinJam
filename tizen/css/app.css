@@ -117,6 +117,14 @@ button#open {
   max-width: 46rem;
 }
 
+.field-hint {
+  margin: 0.6rem 0 0;
+  max-width: 46rem;
+  font-size: 1.25rem;
+  line-height: 1.45;
+  color: #c9c3d4;
+}
+
 #player {
   background: #121212;
   -webkit-user-select: none;

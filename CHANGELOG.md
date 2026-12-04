@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.2
+
+- Display names can be set in SpinJam options under **Rename displays**, or with `spinjam.set_display_name`. The mapping is stored by device id or media_player entity id. An empty name clears it. That name is what the Display select shows.
+- When no custom name is set, a TV running the app uses the linked media player's entity registry name, then its friendly name. The name the app sends (often the TV model) is used only when the player has no name.
+- The Tizen settings screen has an optional **Display name**. It is sent with `spinjam.register_display`. A name set in Home Assistant still wins. The stored Home Assistant address and access token are separate and are left in place on upgrade.
+- Renaming a display does not change which screen is selected. `select.spinjam_display` keeps the entity id (or `tizen:` id), and automations that pass that entity id keep working.
+
 ## 0.9.1
 
 - Synced lyrics keep LRCLIB word and syllable timings. A Lyricsfile (`lines[].words`, flagged by `hasWordSync`) is used ahead of line-only LRC. When `/api/get` is only line-synced, a duration match from `/api/search` that has word sync replaces it. The lyrics cache key version changed so older line-only hits are fetched again.
