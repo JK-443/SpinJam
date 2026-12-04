@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.3
+
+- Artwork cache writes are scheduled back on the Home Assistant event loop. A flush that starts from a worker thread no longer raises a thread-safety error or leaves an un-awaited coroutine.
+- Next-track prefetch calls Music Assistant `get_queue` only for a Music Assistant media player. When the selected player is something else, SpinJam looks for a Music Assistant player on the same device, or on a device with the same identifiers or connections. If there is none, the queue is not queried. A miss or a failed call is remembered so it is not repeated on every poll.
+- `lyric_lines` on the now-playing player stays within Home Assistant's 16 KB recorder limit. Long songs stay windowed around the current line, and word timings are kept for the lines being sung when the full list would be too large. The attribute is excluded from the recorder. The TV app and the web card still follow the song as later lines arrive.
+
 ## 0.9.2
 
 - Display names can be set in SpinJam options under **Rename displays**, or with `spinjam.set_display_name`. The mapping is stored by device id or media_player entity id. An empty name clears it. That name is what the Display select shows.

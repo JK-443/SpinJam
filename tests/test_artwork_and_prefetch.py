@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import gc
 import json
+import threading
+import warnings
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -128,6 +131,59 @@ async def test_disk_cache_load_and_flush_stay_off_the_loop(
     await disk.async_flush()
     raw = json.loads(path.read_text(encoding="utf-8"))
     assert any(item.get("key") == "c|d" for item in raw["items"])
+
+
+@pytest.mark.asyncio
+async def test_disk_cache_flush_from_worker_runs_on_the_event_loop(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """The save timer runs in the executor and must not touch async_create_task there."""
+    path = tmp_path / "artwork_cache.json"
+    disk = ArtworkDiskCache(path)
+    disk.bind(hass)
+    await hass.async_add_executor_job(disk.load)
+    disk.set(
+        "a|b",
+        ArtworkResult(url="https://example.invalid/a.jpg", source="itunes", score=0.8),
+    )
+    unsub = disk._unsub_save  # noqa: SLF001
+    disk._unsub_save = None  # noqa: SLF001
+    if unsub is not None:
+        unsub()
+    assert disk._dirty  # noqa: SLF001
+
+    loop_thread = threading.get_ident()
+    scheduled_on: list[int] = []
+    orig_task = hass.async_create_task
+    orig_background = hass.async_create_background_task
+
+    def _spy_task(target, *args, **kwargs):  # noqa: ANN001
+        scheduled_on.append(threading.get_ident())
+        return orig_task(target, *args, **kwargs)
+
+    def _spy_background(target, name, *args, **kwargs):  # noqa: ANN001
+        scheduled_on.append(threading.get_ident())
+        return orig_background(target, name, *args, **kwargs)
+
+    hass.async_create_task = _spy_task  # type: ignore[method-assign]
+    hass.async_create_background_task = _spy_background  # type: ignore[method-assign]
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            await hass.async_add_executor_job(disk._on_save_timer, None)  # noqa: SLF001
+            await hass.async_block_till_done()
+            gc.collect()
+    finally:
+        hass.async_create_task = orig_task  # type: ignore[method-assign]
+        hass.async_create_background_task = orig_background  # type: ignore[method-assign]
+
+    assert scheduled_on == [loop_thread]
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert any(item.get("key") == "a|b" for item in raw["items"])
+    assert not any(
+        issubclass(item.category, RuntimeWarning) and "never awaited" in str(item.message).lower()
+        for item in caught
+    )
 
 
 @pytest.mark.asyncio

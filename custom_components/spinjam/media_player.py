@@ -54,6 +54,10 @@ async def async_setup_entry(
 class SpinJamMediaPlayer(CoordinatorEntity[SpinJamCoordinator], MediaPlayerEntity):
     """Expose aggregated now-playing as a single media_player."""
 
+    # Full lyric payloads are for the TV and the card. The recorder stores the
+    # rest of the now-playing attributes.
+    _unrecorded_attributes = frozenset({ATTR_LYRIC_LINES})
+
     _attr_has_entity_name = True
     _attr_translation_key = "now_playing"
     _attr_name = "Now Playing"

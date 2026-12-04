@@ -32,6 +32,8 @@ import {
   lyricDelayToast,
   castLyricLineMaxPx,
   LYRIC_EMPHASIS_SCALE,
+  mergeLyricWindow,
+  lyricWindowSignature,
 } from "./spinjam-card-layout.js";
 
 const SJ_WORD_TAG = /<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>/g;
@@ -41,6 +43,7 @@ class SpinJamLyricsCard extends HTMLElement {
     super();
     this._idx = -2;
     this._songKey = null;
+    this._lineSig = null;
     this._lines = [];
     this._raf = null;
     this._frame = this._frame.bind(this);
@@ -830,14 +833,24 @@ class SpinJamLyricsCard extends HTMLElement {
 
     const raw = Array.isArray(a.lyric_lines) ? a.lyric_lines.filter((l) => l && l.text != null) : [];
     const status = String(a.lyrics_status || "");
-    const key = active
-      ? [a.media_title, a.media_artist, status, a.lyrics_source, raw.length, raw[0] && raw[0].t, raw[0] && raw[0].text, lyricsOn].join("|")
+    const songKey = active
+      ? [a.media_title, a.media_artist, status, a.lyrics_source, lyricsOn].join("|")
       : "idle";
-    if (key !== this._songKey) {
-      this._songKey = key;
-      this._lines = lyricsOn
-        ? raw.map((r) => Object.assign(this._parseLine(r), { raw: String(r.text) }))
-        : [];
+    const parsed = lyricsOn
+      ? raw.map((r) => Object.assign(this._parseLine(r), { raw: String(r.text) }))
+      : [];
+    const timed = parsed.some((line) => Number.isFinite(line.t));
+    const songChanged = songKey !== this._songKey;
+    // A later poll may only carry the lines around the playhead. Keep lines
+    // already received, and pick up word timings when they arrive.
+    const nextLines = !songChanged && timed
+      ? mergeLyricWindow(this._lines, parsed, false)
+      : parsed;
+    const sig = lyricWindowSignature(nextLines);
+    if (songChanged || sig !== this._lineSig) {
+      this._songKey = songKey;
+      this._lineSig = sig;
+      this._lines = nextLines;
       this._renderList();
       this._idx = -2;
     }

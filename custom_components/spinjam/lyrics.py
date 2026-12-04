@@ -40,6 +40,9 @@ from .const import (
     LYRICS_STATUS_NOT_FOUND,
     LYRICS_STATUS_PLAIN,
     LYRICS_STATUS_SYNCED,
+    LYRIC_LINES_MAX_BYTES,
+    LYRIC_WORD_LINES_AFTER,
+    LYRIC_WORD_LINES_BEFORE,
     LYRICSOVH_API,
     QQMUSIC_LYRIC_API,
     QQMUSIC_SEARCH_API,
@@ -263,12 +266,116 @@ def line_at(lines: tuple[LyricLine, ...], position: float) -> tuple[str | None, 
     return current, nxt
 
 
+def lyric_lines_byte_size(payload: list[dict[str, Any]]) -> int:
+    """Byte size of a lyric attribute value, using the recorder's JSON encoder."""
+    try:
+        import orjson
+    except ImportError:
+        encoded = json.dumps(
+            payload, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+        return len(encoded)
+    return len(orjson.dumps(payload))
+
+
+def _without_words(item: dict[str, Any]) -> dict[str, Any]:
+    if "words" not in item:
+        return item
+    return {key: value for key, value in item.items() if key != "words"}
+
+
+def _current_line_index(
+    payload: list[dict[str, Any]], position: float | None
+) -> int:
+    if position is None:
+        return 0
+    current = 0
+    for index, item in enumerate(payload):
+        start = item.get("t")
+        if isinstance(start, (int, float)) and float(start) <= position:
+            current = index
+        elif isinstance(start, (int, float)):
+            break
+    return current
+
+
+def limit_lyric_lines(
+    payload: list[dict[str, Any]] | None,
+    *,
+    position: float | None = None,
+    max_bytes: int = LYRIC_LINES_MAX_BYTES,
+    word_before: int = LYRIC_WORD_LINES_BEFORE,
+    word_after: int = LYRIC_WORD_LINES_AFTER,
+) -> list[dict[str, Any]] | None:
+    """Shrink a lyric attribute so it stays under the recorder byte budget.
+
+    Word timings are removed from lines far from ``position`` first. Lines
+    are dropped from the farther edge only when that is not enough. The
+    current line is kept.
+    """
+    if not payload:
+        return None
+    if lyric_lines_byte_size(payload) <= max_bytes:
+        return payload
+
+    items = [dict(item) for item in payload]
+    current = _current_line_index(items, position)
+
+    def farthest_word_line() -> int | None:
+        chosen: int | None = None
+        chosen_distance = -1
+        for index, item in enumerate(items):
+            if not item.get("words"):
+                continue
+            if current - word_before <= index <= current + word_after:
+                continue
+            distance = abs(index - current)
+            if distance > chosen_distance:
+                chosen = index
+                chosen_distance = distance
+        return chosen
+
+    while lyric_lines_byte_size(items) > max_bytes:
+        drop = farthest_word_line()
+        if drop is None:
+            break
+        items[drop] = _without_words(items[drop])
+
+    while lyric_lines_byte_size(items) > max_bytes and len(items) > 1:
+        # The edge farther from the current line goes first.
+        if current > (len(items) - 1) / 2:
+            items.pop(0)
+            current -= 1
+        else:
+            items.pop()
+
+    if lyric_lines_byte_size(items) > max_bytes:
+        items = [_without_words(item) for item in items]
+    while lyric_lines_byte_size(items) > max_bytes and len(items) > 1:
+        if current > (len(items) - 1) / 2:
+            items.pop(0)
+            current -= 1
+        else:
+            items.pop()
+
+    if items and lyric_lines_byte_size(items) > max_bytes:
+        only = dict(items[0])
+        text = str(only.get("text") or "")
+        while text and lyric_lines_byte_size([{**only, "text": text}]) > max_bytes:
+            text = text[: max(0, len(text) - 24)]
+        only["text"] = text
+        only.pop("words", None)
+        items = [only] if text else []
+    return items or None
+
+
 def lines_payload(
     lines: tuple[LyricLine, ...],
     *,
     position: float | None = None,
     max_lines: int = 120,
     before: int = 40,
+    max_bytes: int = LYRIC_LINES_MAX_BYTES,
 ) -> list[dict[str, Any]] | None:
     """Serialize lyric lines for state attributes (capped / windowed)."""
     if not lines:
@@ -304,7 +411,7 @@ def lines_payload(
                 words_out.append(word_item)
             item["words"] = words_out
         payload.append(item)
-    return payload
+    return limit_lyric_lines(payload, position=position, max_bytes=max_bytes)
 
 
 def artists_match(wanted: str, found: str) -> bool:

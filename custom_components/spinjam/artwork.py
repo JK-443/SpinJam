@@ -26,7 +26,7 @@ ARTWORK_CACHE_SIZE = 64
 HTTP_TIMEOUT = ClientTimeout(total=6, connect=3, sock_read=5)
 MUSICBRAINZ_MIN_INTERVAL = 1.05  # respect ~1 req/s
 MUSICBRAINZ_USER_AGENT = (
-    "SpinJam/0.9.2 (https://github.com/JK-443/SpinJam; home-assistant-integration)"
+    "SpinJam/0.9.3 (https://github.com/JK-443/SpinJam; home-assistant-integration)"
 )
 
 # Disk writes are coalesced so a burst of resolves does not touch the filesystem
@@ -204,11 +204,28 @@ class ArtworkDiskCache:
             return
         from homeassistant.helpers.event import async_call_later
 
-        def _fire(_now: Any) -> None:
-            self._unsub_save = None
-            hass = self._hass
-            if hass is None:
-                return
+        # Plain function: Home Assistant runs it in the executor, not on the loop.
+        self._unsub_save = async_call_later(
+            self._hass, _DISK_SAVE_DELAY_SEC, self._on_save_timer
+        )
+
+    def _on_save_timer(self, _now: Any) -> None:
+        """Debounce callback. May run on a worker thread."""
+        self._unsub_save = None
+        self._schedule_flush_on_loop()
+
+    def _schedule_flush_on_loop(self) -> None:
+        """Start ``async_flush`` on the event loop.
+
+        The coroutine is created only inside the loop callback. Creating it
+        on a worker and then calling ``async_create_task`` raises Home
+        Assistant's thread-safety error and leaves the coroutine un-awaited.
+        """
+        hass = self._hass
+        if hass is None:
+            return
+
+        def _start_flush() -> None:
             from homeassistant.core import CoreState
 
             flush = self.async_flush()
@@ -218,7 +235,10 @@ class ArtworkDiskCache:
             else:
                 hass.async_create_background_task(flush, "spinjam_artwork_flush")
 
-        self._unsub_save = async_call_later(self._hass, _DISK_SAVE_DELAY_SEC, _fire)
+        try:
+            hass.loop.call_soon_threadsafe(_start_flush)
+        except RuntimeError:
+            _LOGGER.debug("Artwork disk cache flush skipped; event loop is closed")
 
     async def async_flush(self) -> None:
         """Write a pending cache update. Safe to call on unload."""
