@@ -103,7 +103,7 @@ Device page order: **Cast**, **Display**, **Source**, **Lyrics**, **Now Playing*
 
 | Entity | Behaviour |
 | --- | --- |
-| `switch.spinjam_cast` | On → wake the selected display, cast Lovelace or launch the Tizen app, enable tracking (`spinjam.start`). Off → quit Cast, or send Home on a Samsung TV, then disable tracking and clear now-playing (`spinjam.stop`). Tracking follows this switch. Off after every restart. |
+| `switch.spinjam_cast` | On → wake the selected display, cast Lovelace or launch the Tizen app, enable tracking (`spinjam.start`). With Frame Art Mode on and lyrics off, a Samsung TV skips the app and uploads the cover; the switch stays on. Off → quit Cast, or send Home on a Samsung TV, then disable tracking and clear now-playing (`spinjam.stop`). Tracking follows this switch. Off after every restart. |
 | `select.spinjam_display` | Which screen to use. Options are friendly names of Cast media players, TVs that are sending a SpinJam heartbeat, and displays saved in options. A custom name wins; otherwise the linked player's registry or friendly name is used, then the name the app sent. An unavailable device is hidden. The current choice is kept for 5 minutes if it drops offline, and a rename keeps the same entity id. A restored entity id, an older option string, or the friendly name still selects the same display. |
 | `select.spinjam_source` | `Automatic` (default) or one configured player by friendly name, plus the vinyl player when configured. A fixed choice is the only now-playing source. Restored across restarts. Options refresh when sources change. |
 | `switch.spinjam_lyrics` | Off stops lyric fetches and switches the TV card live to one full-width stage. On restores the two-panel lyrics layout. Restored; default on. No Cast restart. |
@@ -232,7 +232,9 @@ SpinJam launches whatever Samsung TV `media_player` is selected in options or on
 
 If that id is blank, the launch fails, a warning is logged, and `switch.spinjam_cast` turns back off. `spinjam_start` has already fired.
 
-Stop sends `KEY_HOME` (media type `channel`) so the app closes and the panel stays on. **Power off display when stopping** powers the TV off instead. Cast still uses `media_player.turn_off`, which only quits the Cast app.
+When **Frame Art Mode** is on and the Lyrics switch is off, Cast skips that launch and uploads the cover instead, so the app does not flash first. `switch.spinjam_cast` stays on. Turning lyrics back on launches the Tizen app.
+
+Stop sends `KEY_HOME` with `remote.send_command` on the Samsung remote entity that shares the media player's device. If that remote is not in the device registry, Home is skipped. **Power off display when stopping** powers the TV off instead. Cast still uses `media_player.turn_off`, which only quits the Cast app.
 
 ### Frame Art Mode
 
@@ -242,6 +244,7 @@ Option **Frame Art Mode when lyrics are off** defaults to off. When it is on, ly
 - It uploads that image with the `samsungtvws` Art API (`tv.art().upload`, then `select_image`, then `set_artmode`). `samsungframetv` is the same library under its newer name. Whichever is installed is used. Neither is installed by the integration.
 - The host and websocket token are read from the Samsung TV config entry that owns the selected `media_player`. SpinJam does not open a pairing popup. If the entry has no token, or the library is missing, or the TV does not support Art Mode, it logs a warning and skips the upload.
 - The previous SpinJam upload is deleted when a new cover is accepted, so My Art does not fill up. A delete failure is ignored.
+- Starting Cast while lyrics are off uploads the cover and does not launch the Tizen app first. `switch.spinjam_cast` stays on.
 - Turning lyrics back on leaves Art Mode and launches the Tizen app again so the dashboard is visible.
 - Stopping SpinJam does not clear Art Mode. The last cover stays until something else changes the TV.
 

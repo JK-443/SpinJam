@@ -155,19 +155,29 @@ def _content_id(uploaded: Any) -> str | None:
 def _open_art(client_cls: Any, host: str, token: str) -> Any:
     """Open the art websocket. Pass a socket timeout when the client accepts one.
 
+    ``samsungtvws`` 3.0 (bundled with Home Assistant's samsungtv integration)
+    is ``SamsungTVWS(host, token=None, token_file=None, port=8001, ...)``.
+    A positional port is bound to ``token`` and then raises
+    ``TypeError: got multiple values for argument 'token'``. Keywords only.
+
+    The same 3.0 art API accepts the calls in :func:`push_cover_sync`:
+    ``supported()``, ``upload(data, file_type=, matte=)``,
+    ``select_image(content_id, show=True)``, ``set_artmode(True)``, and
+    ``delete(content_id)``.
+
     ``samsungtvws`` connects synchronously. Without a timeout that connect
     can block the worker thread until the TV answers.
     """
     try:
         return client_cls(
             host,
-            _ART_PORT,
             token=token,
+            port=_ART_PORT,
             name="SpinJam",
             timeout=FRAME_ART_SOCKET_TIMEOUT_SEC,
         )
     except TypeError:
-        return client_cls(host, _ART_PORT, token=token, name="SpinJam")
+        return client_cls(host, token=token, port=_ART_PORT, name="SpinJam")
 
 
 def push_cover_sync(
