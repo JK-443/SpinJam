@@ -38,6 +38,9 @@ from .display_catalog import (
     is_native_display_target,
     known_target_ids,
     match_option,
+    normalize_display_name_map,
+    override_keys,
+    update_display_name_map,
 )
 from .artwork import ArtworkResolver
 from .frame_art import async_fetch_artwork, async_push_cover, async_set_artmode
@@ -65,6 +68,7 @@ from .const import (
     CONF_BUILTIN_CASTING,
     CONF_DASHBOARD_PATH,
     CONF_DISPLAY_ENTITY,
+    CONF_DISPLAY_NAMES,
     CONF_DISPLAYS,
     CONF_FALLBACK_PROVIDERS,
     CONF_FRAME_ART_MODE,
@@ -497,6 +501,56 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
             return [str(legacy)]
         return []
 
+    def display_name_overrides(self) -> dict[str, str]:
+        """Custom names from options, keyed by device id and/or entity id."""
+        return normalize_display_name_map(self._options().get(CONF_DISPLAY_NAMES))
+
+    def note_display_names_changed(self) -> None:
+        """A rename landed in options. Refresh labels and keep heartbeats."""
+        self._notify_display_options()
+
+    def async_set_display_name(self, keys: list[str], name: str | None) -> None:
+        """Store a custom name for the first id, or clear it when ``name`` is empty.
+
+        Related ids (the app device id and the linked entity id) are cleared
+        together so one display does not keep two different names.
+        """
+        from .display_catalog import DisplayCandidate
+
+        primary = ""
+        seeds: set[str] = set()
+        for key in keys:
+            text = str(key or "").strip()
+            if not text:
+                continue
+            seeds.add(text)
+            if not primary:
+                primary = text
+        if not primary:
+            return
+        clear: set[str] = set(seeds)
+        for beat in self._display_heartbeats.items():
+            related = set(
+                override_keys(
+                    DisplayCandidate(target=beat.target(), device_id=beat.device_id)
+                )
+            )
+            if seeds & related:
+                clear |= related
+        updated = update_display_name_map(
+            self.entry.options.get(CONF_DISPLAY_NAMES)
+            or self.entry.data.get(CONF_DISPLAY_NAMES),
+            primary,
+            name,
+            clear_keys=tuple(clear),
+        )
+        options = {**self.entry.options}
+        if updated:
+            options[CONF_DISPLAY_NAMES] = updated
+        else:
+            options.pop(CONF_DISPLAY_NAMES, None)
+        self.hass.config_entries.async_update_entry(self.entry, options=options)
+
     def display_heartbeats(self) -> list[DisplayHeartbeat]:
         """Tizen registrations that are still fresh, or the current one in grace."""
         now = time.monotonic()
@@ -555,6 +609,7 @@ class SpinJamCoordinator(DataUpdateCoordinator[SpinJamData]):
             now=now,
             offline_since={},
             include_unavailable=True,
+            name_overrides=self.display_name_overrides(),
         )
         return match_option(options, text)
 

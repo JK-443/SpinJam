@@ -20,6 +20,7 @@ from .const import (
     SERVICE_IDENTIFY,
     SERVICE_REGISTER_DISPLAY,
     SERVICE_SELECT_ALBUM,
+    SERVICE_SET_DISPLAY_NAME,
     SERVICE_SET_SYNC_OFFSET,
     SERVICE_START,
     SERVICE_STOP,
@@ -143,8 +144,8 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reload on real options changes; skip lyric/sync offset-only persists."""
-    from .const import LIVE_OPTIONS_KEYS
+    """Reload on real options changes; skip lyric/sync offset and display renames."""
+    from .const import CONF_DISPLAY_NAMES, LIVE_OPTIONS_KEYS
 
     domain_data = hass.data.get(DOMAIN) or {}
     snap_key = f"{entry.entry_id}_options"
@@ -158,8 +159,12 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
             if previous.get(key) != current.get(key)
         }
         if changed and changed.issubset(LIVE_OPTIONS_KEYS):
+            if CONF_DISPLAY_NAMES in changed:
+                coordinator = domain_data.get(entry.entry_id)
+                if coordinator is not None:
+                    coordinator.note_display_names_changed()
             _LOGGER.debug(
-                "Skipping SpinJam reload for live offset options: %s", changed
+                "Skipping SpinJam reload for live options: %s", changed
             )
             return
     await hass.config_entries.async_reload(entry.entry_id)
@@ -248,6 +253,25 @@ def _async_register_services(hass: HomeAssistant) -> None:
         device_id, name, media_player = parsed
         coordinator.note_display_heartbeat(device_id, name, media_player)
 
+    async def handle_set_display_name(call: ServiceCall) -> None:
+        from homeassistant.exceptions import ServiceValidationError
+
+        from .display_catalog import _clean_text
+
+        keys: list[str] = []
+        for field in ("display", "device_id", "entity_id"):
+            text = _clean_text(call.data.get(field))
+            if text and text not in keys:
+                keys.append(text)
+        if not keys:
+            raise ServiceValidationError(
+                "A display id or entity_id is required to set a SpinJam display name."
+            )
+        coordinator = await _coord()
+        if coordinator is None:
+            return
+        coordinator.async_set_display_name(keys, call.data.get("name"))
+
     async def handle_stop(call: ServiceCall) -> None:
         _ = call
         coordinator = await _coord()
@@ -331,6 +355,19 @@ def _async_register_services(hass: HomeAssistant) -> None:
         ),
     )
     hass.services.async_register(DOMAIN, SERVICE_STOP, handle_stop)
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_DISPLAY_NAME,
+        handle_set_display_name,
+        schema=vol.Schema(
+            {
+                vol.Optional("display"): cv.string,
+                vol.Optional("device_id"): cv.string,
+                vol.Optional("entity_id"): cv.string,
+                vol.Optional("name"): cv.string,
+            }
+        ),
+    )
     hass.services.async_register(
         DOMAIN,
         SERVICE_CREATE_DASHBOARD,

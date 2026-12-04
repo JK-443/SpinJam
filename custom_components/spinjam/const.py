@@ -7,6 +7,8 @@ DOMAIN = "spinjam"
 CONF_SOURCE_PLAYERS = "source_players"
 CONF_VINYL_PLAYER = "vinyl_player"
 CONF_DISPLAYS = "displays"
+# Custom labels keyed by a stable app device id and/or a media_player entity id.
+CONF_DISPLAY_NAMES = "display_names"
 # Legacy single-display key (pre multi-display); read for migration only.
 CONF_DISPLAY_ENTITY = "display_entity"
 CONF_SYNC_OFFSET_MS = "sync_offset_ms"
@@ -51,7 +53,10 @@ DEFAULT_TIZEN_APP_ID = ""
 DEFAULT_FRAME_ART_MODE = False
 
 # Options keys that can change live without reloading the config entry.
-LIVE_OPTIONS_KEYS = frozenset({CONF_SYNC_OFFSET_MS, CONF_LYRIC_OFFSET_MS})
+# Display names are included so a rename does not drop in-memory heartbeats.
+LIVE_OPTIONS_KEYS = frozenset(
+    {CONF_SYNC_OFFSET_MS, CONF_LYRIC_OFFSET_MS, CONF_DISPLAY_NAMES}
+)
 
 # Cast media_player.app_name when the HA Lovelace receiver is running.
 LOVELACE_APP_NAMES = frozenset({"Home Assistant Lovelace"})
@@ -93,6 +98,7 @@ SERVICE_START = "start"
 SERVICE_STOP = "stop"
 SERVICE_CREATE_DASHBOARD = "create_dashboard"
 SERVICE_REGISTER_DISPLAY = "register_display"
+SERVICE_SET_DISPLAY_NAME = "set_display_name"
 
 EVENT_SPINJAM_START = "spinjam_start"
 EVENT_SPINJAM_STOP = "spinjam_stop"

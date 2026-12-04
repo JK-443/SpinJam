@@ -595,6 +595,12 @@ PlaybackClock.prototype.debug = function () {
     return text || "SpinJam TV";
   }
 
+  function registrationDisplayName(customName, model) {
+    var custom = String(customName || "").replace(/^\s+|\s+$/g, "");
+    if (custom) return custom;
+    return displayFriendlyName(model);
+  }
+
   function registerDisplayMessage(deviceId, name, mediaPlayer) {
     var data = {
       device_id: String(deviceId || ""),
@@ -659,6 +665,7 @@ PlaybackClock.prototype.debug = function () {
     stableDeviceId: stableDeviceId,
     newDeviceId: newDeviceId,
     displayFriendlyName: displayFriendlyName,
+    registrationDisplayName: registrationDisplayName,
     registerDisplayMessage: registerDisplayMessage,
     linkedSamsungPlayer: linkedSamsungPlayer
   };

@@ -11,10 +11,12 @@ from custom_components.spinjam.display_catalog import (
     DisplayHeartbeat,
     DisplayHeartbeatBook,
     assemble_display_options,
+    display_rename_fields,
     heartbeat_candidates,
     match_option,
     merge_candidates,
     parse_display_announcement,
+    update_display_name_map,
 )
 
 
@@ -153,6 +155,101 @@ def test_configured_display_wins_over_an_offline_cast_row() -> None:
         offline_since={},
     )
     assert options[0].label == "Example Screen (offline)"
+
+
+def _linked_name(_entity_id: str) -> tuple[str | None, str | None]:
+    return "Kitchen TV", None
+
+
+def test_linked_player_name_beats_the_model_the_app_sent() -> None:
+    beat = DisplayHeartbeat("example-duid", "MODEL-X", "media_player.example_tv", last_seen=0.0)
+    rows = heartbeat_candidates(
+        [beat],
+        now=1.0,
+        current_target=None,
+        describe=_linked_name,
+    )
+    options, _clock = assemble_display_options(
+        rows,
+        current_target=None,
+        now=1.0,
+        offline_since={},
+    )
+    assert options[0].label == "Kitchen TV"
+    assert options[0].target == "media_player.example_tv"
+    assert match_option(options, "MODEL-X") == "media_player.example_tv"
+    assert match_option(options, "media_player.example_tv") == "media_player.example_tv"
+
+    reported, _clock = assemble_display_options(
+        heartbeat_candidates(
+            [beat],
+            now=1.0,
+            current_target=None,
+            describe=lambda _entity_id: (None, None),
+        ),
+        current_target=None,
+        now=1.0,
+        offline_since={},
+    )
+    assert reported[0].label == "MODEL-X"
+
+
+def test_display_name_override_wins_and_keeps_the_target_id() -> None:
+    beat = DisplayHeartbeat("example-duid", "MODEL-X", "media_player.example_tv", last_seen=0.0)
+    rows = heartbeat_candidates(
+        [beat],
+        now=1.0,
+        current_target=None,
+        describe=_linked_name,
+    )
+    options, _clock = assemble_display_options(
+        rows,
+        current_target="media_player.example_tv",
+        now=1.0,
+        offline_since={},
+        name_overrides={"example-duid": "Den Screen"},
+    )
+    assert options[0].label == "Den Screen"
+    assert options[0].target == "media_player.example_tv"
+    assert match_option(options, "media_player.example_tv") == "media_player.example_tv"
+    assert match_option(options, "Kitchen TV") == "media_player.example_tv"
+    assert match_option(options, "MODEL-X") == "media_player.example_tv"
+    assert match_option(options, "example-duid") == "media_player.example_tv"
+
+    cast_named, _clock = assemble_display_options(
+        [_cast("media_player.example_tv", "Example Screen")],
+        current_target="media_player.example_tv",
+        now=1.0,
+        offline_since={},
+        name_overrides={"media_player.example_tv": "Kitchen TV"},
+    )
+    assert cast_named[0].label == "Kitchen TV"
+    assert cast_named[0].target == "media_player.example_tv"
+    assert match_option(cast_named, "Example Screen") == "media_player.example_tv"
+
+
+def test_rename_fields_are_keyed_by_device_id_and_an_empty_name_clears() -> None:
+    beat = DisplayHeartbeat("example-duid", "MODEL-X", "media_player.example_tv", last_seen=0.0)
+    rows = heartbeat_candidates(
+        [beat],
+        now=1.0,
+        current_target=None,
+        describe=_linked_name,
+    )
+    fields = display_rename_fields(rows, {"example-duid": "Den Screen"})
+    assert [field.key for field in fields] == ["example-duid"]
+    assert "Den Screen" in fields[0].summary
+    assert "media_player.example_tv" in fields[0].clear_keys
+    assert "tizen:example-duid" in fields[0].clear_keys
+    cleared = update_display_name_map(
+        {"example-duid": "Den Screen", "media_player.example_tv": "Other"},
+        fields[0].key,
+        "  ",
+        clear_keys=fields[0].clear_keys,
+    )
+    assert cleared == {}
+    renamed = update_display_name_map({}, fields[0].key, "Kitchen TV", clear_keys=fields[0].clear_keys)
+    assert renamed == {"example-duid": "Kitchen TV"}
 
 
 def test_parse_announcement_and_heartbeat_book() -> None:

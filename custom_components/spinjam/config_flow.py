@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from typing import Any
 
 import voluptuous as vol
@@ -16,6 +17,7 @@ from .cast_entities import unsupported_displays
 from .const import (
     CONF_BUILTIN_CASTING,
     CONF_DASHBOARD_PATH,
+    CONF_DISPLAY_NAMES,
     CONF_DISPLAYS,
     CONF_FALLBACK_PROVIDERS,
     CONF_FRAME_ART_MODE,
@@ -417,6 +419,53 @@ class SpinJamOptionsFlow(config_entries.OptionsFlow):
     """Handle SpinJam options."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None):
+        """Menu, unless a caller still posts the settings form here."""
+        if user_input is not None:
+            return await self.async_step_settings(user_input)
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=["settings", "rename_displays"],
+        )
+
+    def _current_options(self) -> dict[str, Any]:
+        return {**self.config_entry.data, **self.config_entry.options}
+
+    def _stored_display_names(self) -> dict[str, str]:
+        from .display_catalog import normalize_display_name_map
+
+        current = self._current_options()
+        return normalize_display_name_map(current.get(CONF_DISPLAY_NAMES))
+
+    def _preserve_display_names(self, user_input: dict[str, Any]) -> None:
+        names = self._stored_display_names()
+        if names:
+            user_input[CONF_DISPLAY_NAMES] = names
+
+    def _rename_candidates(self) -> list[Any]:
+        from .display_catalog import collect_candidates
+
+        current = self._current_options()
+        configured = current.get(CONF_DISPLAYS) or []
+        if isinstance(configured, str):
+            configured = [configured]
+        if not configured and current.get("display_entity"):
+            configured = [current["display_entity"]]
+        heartbeats: list[Any] = []
+        selected = None
+        coordinator = (self.hass.data.get(DOMAIN) or {}).get(self.config_entry.entry_id)
+        if coordinator is not None:
+            heartbeats = coordinator.display_heartbeats()
+            selected = coordinator.selected_display
+            configured = coordinator.displays
+        return collect_candidates(
+            self.hass,
+            [str(item) for item in configured if item],
+            heartbeats,
+            now=time.monotonic(),
+            current_target=selected,
+        )
+
+    async def async_step_settings(self, user_input: dict[str, Any] | None = None):
         errors: dict[str, str] = {}
         if user_input is not None:
             displays = _normalize_displays(user_input)
@@ -431,15 +480,66 @@ class SpinJamOptionsFlow(config_entries.OptionsFlow):
                 if cast_error:
                     errors[CONF_DISPLAYS] = cast_error
                 else:
+                    self._preserve_display_names(user_input)
                     return self.async_create_entry(title="", data=user_input)
 
-        current = {**self.config_entry.data, **self.config_entry.options}
+        current = self._current_options()
         if not current.get(CONF_DISPLAYS) and current.get("display_entity"):
             current[CONF_DISPLAYS] = [current["display_entity"]]
         if not current.get(CONF_DASHBOARD_PATH):
             current[CONF_DASHBOARD_PATH] = DEFAULT_DASHBOARD_PATH
         return self.async_show_form(
-            step_id="init",
+            step_id="settings",
             data_schema=_schema(current, options=True),
             errors=errors,
         )
+
+    def _rename_schema(self, fields: list[Any], overrides: dict[str, str]) -> vol.Schema:
+        from .display_catalog import stored_display_override
+
+        schema: dict[Any, Any] = {}
+        for field in fields:
+            current = stored_display_override(overrides, field)
+            key: Any = field.key
+            if current:
+                key = vol.Optional(field.key, description={"suggested_value": current})
+            else:
+                key = vol.Optional(field.key)
+            schema[key] = _text_selector()
+        return vol.Schema(schema)
+
+    async def async_step_rename_displays(self, user_input: dict[str, Any] | None = None):
+        """Let the user name each known Cast or registered display."""
+        from .display_catalog import display_rename_fields, update_display_name_map
+
+        overrides = self._stored_display_names()
+        if user_input is None:
+            self._rename_fields = display_rename_fields(
+                self._rename_candidates(), overrides
+            )
+            summary = "\n".join(field.summary for field in self._rename_fields)
+            if not summary:
+                summary = "No Cast players or registered screens yet."
+            return self.async_show_form(
+                step_id="rename_displays",
+                data_schema=self._rename_schema(self._rename_fields, overrides),
+                description_placeholders={"displays": summary},
+            )
+
+        fields = getattr(self, "_rename_fields", None)
+        if not fields:
+            fields = display_rename_fields(self._rename_candidates(), overrides)
+        updated = overrides
+        for field in fields:
+            updated = update_display_name_map(
+                updated,
+                field.key,
+                user_input.get(field.key, ""),
+                clear_keys=field.clear_keys,
+            )
+        data = dict(self.config_entry.options)
+        if updated:
+            data[CONF_DISPLAY_NAMES] = updated
+        else:
+            data.pop(CONF_DISPLAY_NAMES, None)
+        return self.async_create_entry(title="", data=data)
